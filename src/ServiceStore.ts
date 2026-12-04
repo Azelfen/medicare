@@ -16,6 +16,7 @@ import {
 import { FirebaseError } from 'firebase/app';
 import type { DocumentData } from 'firebase/firestore';
 import { db } from './firebase';
+import { prepareAdminActivity } from './ActivityRecording';
 import { reservationIntervalCount } from './ManilaTime';
 
 export interface ServiceBranchAssignment {
@@ -43,9 +44,8 @@ export type ServiceInput = Pick<ClinicService, 'name' | 'description' | 'duratio
   branchAssignments: Pick<ServiceBranchAssignment, 'branchId' | 'enabled' | 'doctorIds'>[];
 };
 
-// The Admin save batch updates the service plus one assignment per branch. At
-// three uncached Rules access calls per assignment and one for the service,
-// six assignments fit within Firestore's 20-call batch limit (19 total).
+// The Admin save batch writes one event, the service, and at most six branch
+// assignments. Rules are structured to stay within the 20-call batch budget.
 export const MAX_SERVICE_BRANCH_ASSIGNMENTS = 6;
 
 export function assertServiceDuration(durationMinutes: number): 1 | 2 {
@@ -153,6 +153,38 @@ export async function saveService(input: ServiceInput, serviceId?: string): Prom
   const serviceReference = serviceId
     ? doc(db, 'services', serviceId)
     : doc(collection(db, 'services'));
+  let action = 'service.created';
+  if (serviceId) {
+    const [existingService, existingAssignments] = await Promise.all([
+      getDoc(serviceReference),
+      getDocs(collection(db, 'services', serviceId, 'branchAssignments'))
+    ]);
+    if (!existingService.exists()) throw new Error('Service not found. Refresh the directory and try again.');
+    const before = existingService.data();
+    const changedActive = before.active !== input.active;
+    const changedDefinition = before.name !== input.name
+      || before.description !== input.description
+      || before.durationMinutes !== input.durationMinutes
+      || before.requirements !== input.requirements;
+    const existingByBranch = new Map(existingAssignments.docs.map(item => [item.id, item.data()]));
+    const changedAssignments = existingByBranch.size !== input.branchAssignments.length
+      || input.branchAssignments.some(assignment => {
+        const old = existingByBranch.get(assignment.branchId);
+        return !old || old.enabled !== assignment.enabled
+          || JSON.stringify(old.doctorIds) !== JSON.stringify(assignment.doctorIds);
+      });
+    action = changedActive
+      ? input.active ? 'service.activated' : 'service.deactivated'
+      : changedAssignments && !changedDefinition ? 'service.branchAssignments.updated' : 'service.updated';
+  }
+  const activity = await prepareAdminActivity({
+    action,
+    targetType: 'service',
+    targetId: serviceReference.id,
+    targetName: input.name,
+    branchId: null,
+    branchName: null
+  });
   const batch = writeBatch(db);
   const serviceData = {
     name: input.name,
@@ -160,7 +192,8 @@ export async function saveService(input: ServiceInput, serviceId?: string): Prom
     durationMinutes: input.durationMinutes,
     requirements: input.requirements,
     active: input.active,
-    updatedAt: serverTimestamp()
+    updatedAt: serverTimestamp(),
+    lastActivityId: activity.activityId
   };
 
   if (serviceId) batch.update(serviceReference, serviceData);
@@ -173,10 +206,12 @@ export async function saveService(input: ServiceInput, serviceId?: string): Prom
       serviceActive: input.active,
       enabled: assignment.enabled,
       doctorIds: assignment.doctorIds,
-      updatedAt: serverTimestamp()
+      updatedAt: serverTimestamp(),
+      lastActivityId: activity.activityId
     });
   }
 
+  batch.set(activity.activityRef, activity.record);
   await batch.commit();
   return serviceReference.id;
 }
@@ -203,8 +238,15 @@ export async function copyLegacyServiceAssignments(): Promise<number> {
       getDocs(collection(db, 'services', serviceDoc.id, 'branches')),
       getDocs(collection(db, 'services', serviceDoc.id, 'branchAssignments'))
     ]);
+    const assignments: ServiceInput['branchAssignments'] = currentSnapshot.docs.map(item => {
+      const data = item.data();
+      return {
+        branchId: item.id,
+        enabled: data.enabled === true,
+        doctorIds: Array.isArray(data.doctorIds) ? data.doctorIds as string[] : []
+      };
+    });
     const existing = new Set(currentSnapshot.docs.map(item => item.id));
-    const batch = writeBatch(db);
     let serviceCopies = 0;
     for (const assignmentDoc of legacySnapshot.docs) {
       if (existing.has(assignmentDoc.id)) continue;
@@ -215,18 +257,27 @@ export async function copyLegacyServiceAssignments(): Promise<number> {
       if (typeof data.branchId === 'string' && data.branchId !== assignmentDoc.id) {
         throw new Error(`Legacy assignment ${assignmentDoc.ref.path} has a branchId/document ID mismatch; nothing for this service was copied.`);
       }
-      batch.set(doc(db, 'services', serviceDoc.id, 'branchAssignments', assignmentDoc.id), {
-        serviceId: serviceDoc.id,
+      assignments.push({
         branchId: assignmentDoc.id,
-        serviceActive: serviceDoc.data().active === true,
         enabled: data.enabled,
-        doctorIds: data.doctorIds,
-        updatedAt: serverTimestamp()
+        doctorIds: data.doctorIds
       });
+      existing.add(assignmentDoc.id);
       serviceCopies += 1;
     }
     if (serviceCopies > 0) {
-      await batch.commit();
+      if (assignments.length > MAX_SERVICE_BRANCH_ASSIGNMENTS) {
+        throw new Error(`Service ${serviceDoc.id} has more than ${MAX_SERVICE_BRANCH_ASSIGNMENTS} branch assignments and cannot be copied in one Rules-safe atomic save.`);
+      }
+      const data = serviceDoc.data();
+      await saveService({
+        name: String(data.name ?? ''),
+        description: String(data.description ?? ''),
+        durationMinutes: Number(data.durationMinutes),
+        requirements: String(data.requirements ?? ''),
+        active: data.active === true,
+        branchAssignments: assignments
+      }, serviceDoc.id);
       copied += serviceCopies;
     }
   }

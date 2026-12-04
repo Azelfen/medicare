@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { Timestamp, collection, doc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { Timestamp, collection, doc, getDocs, query, serverTimestamp, writeBatch, where } from 'firebase/firestore';
 import { Eye, Pencil, Plus, Search, UsersRound, X } from 'lucide-react';
 import { db } from './firebase';
+import { prepareAdminActivity } from './ActivityRecording';
 import { fetchBranchRecords } from './BranchProvide';
 import type { BranchRecord } from './BranchProvide';
 import './AdminStaffManagement.css';
@@ -214,7 +215,13 @@ export function AdminStaffManagement() {
     try {
       if (editorMode === 'create') {
         const uid = form.uid.trim();
-        await setDoc(doc(db, 'users', uid), {
+        const branchName = branches.find(branch => branch.id === form.branchId)?.name ?? null;
+        const activity = await prepareAdminActivity({
+          action: 'staff.created', targetType: 'staff', targetId: uid,
+          targetName: name, branchId: form.branchId, branchName
+        });
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'users', uid), {
           name,
           email: form.email.trim().toLowerCase(),
           ...(phone ? { phone } : {}),
@@ -224,17 +231,30 @@ export function AdminStaffManagement() {
           provisioningId,
           provisioningStatus: 'pending',
           createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp()
+          updatedAt: serverTimestamp(),
+          lastActivityId: activity.activityId
         });
+        batch.set(activity.activityRef, activity.record);
+        await batch.commit();
         setSelectedUid(uid);
         setOperationMessage('Staff member added with access inactive. Review the profile and assigned branch before activating access.');
       } else {
-        await updateDoc(doc(db, 'users', form.uid), {
+        const branchName = branches.find(branch => branch.id === form.branchId)?.name ?? null;
+        const action = selectedStaff?.branchId !== form.branchId ? 'staff.branchTransferred' : 'staff.profileUpdated';
+        const activity = await prepareAdminActivity({
+          action, targetType: 'staff', targetId: form.uid,
+          targetName: name, branchId: form.branchId, branchName
+        });
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'users', form.uid), {
           name,
           phone,
           branchId: form.branchId,
-          updatedAt: serverTimestamp()
+          updatedAt: serverTimestamp(),
+          lastActivityId: activity.activityId
         });
+        batch.set(activity.activityRef, activity.record);
+        await batch.commit();
         setSelectedUid(form.uid);
         setOperationMessage('Staff profile saved. Access follows the assigned branch.');
       }
@@ -262,17 +282,31 @@ export function AdminStaffManagement() {
     setOperationError('');
     setOperationMessage('');
     try {
+      const branchName = branches.find(branch => branch.id === member.branchId)?.name ?? null;
+      const activity = await prepareAdminActivity({
+        action: active ? 'staff.activated' : 'staff.deactivated',
+        targetType: 'staff', targetId: member.uid, targetName: member.name,
+        branchId: member.branchId, branchName
+      });
+      const batch = writeBatch(db);
       if (active) {
-        await updateDoc(doc(db, 'users', member.uid), {
+        batch.update(doc(db, 'users', member.uid), {
           active: true,
           provisioningStatus: 'complete',
-          updatedAt: serverTimestamp()
+          updatedAt: serverTimestamp(),
+          lastActivityId: activity.activityId
         });
         setOperationMessage('Staff access is active for the assigned branch.');
       } else {
-        await updateDoc(doc(db, 'users', member.uid), { active: false, updatedAt: serverTimestamp() });
+        batch.update(doc(db, 'users', member.uid), {
+          active: false,
+          updatedAt: serverTimestamp(),
+          lastActivityId: activity.activityId
+        });
         setOperationMessage('Staff access has been deactivated. Protected Staff features are now unavailable.');
       }
+      batch.set(activity.activityRef, activity.record);
+      await batch.commit();
       await loadDirectory(false);
     } catch (error) {
       setOperationError(staffError(error));

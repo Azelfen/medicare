@@ -44,9 +44,9 @@
 .staff-sidebar-foot button { color: #fff; font-size: 9px; text-decoration: underline; }
 
 .staff-main { min-height: 100vh; margin-left: 246px; }
-.staff-topbar { position: sticky; z-index: 15; top: 0; display: flex; min-height: 72px; align-items: center; gap: 20px; padding: 0 30px; border-bottom: 1px solid var(--staff-line); background: rgba(255,255,255,.97); }
-.staff-topbar-brand { display: flex; align-items: center; gap: 8px; color: var(--staff-ink); font-size: 12px; font-weight: 700; white-space: nowrap; }
-.staff-topbar-mark { width: 25px; height: 25px; }
+.staff-topbar { position: sticky; z-index: 15; top: 0; display: flex; min-height: 78px; align-items: center; gap: 20px; padding: 0 30px; border-bottom: 1px solid var(--staff-line); background: rgba(255,255,255,.97); }
+.staff-topbar-brand { display: flex; align-items: center; gap: 10px; color: var(--staff-ink); font-size: 17px; font-weight: 700; letter-spacing: -.25px; white-space: nowrap; }
+.staff-topbar-mark { width: 27px; height: 27px; }
 .staff-topbar-title { display: grid; min-width: 0; gap: 2px; margin-left: 12px; padding-left: 22px; border-left: 1px solid var(--staff-line); }
 .staff-topbar-title strong { color: var(--staff-ink); font-size: 13px; }
 .staff-topbar-title span { color: var(--staff-muted); font-size: 10px; }
@@ -54,7 +54,7 @@
 .staff-branch-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .staff-mobile-menu { display: none; color: var(--staff-ink); }
 .staff-mobile-scrim { display: none; }
-.staff-content { width: min(100%, 1500px); min-height: calc(100vh - 72px); margin: 0 auto; padding: 29px 31px 44px; }
+.staff-content { width: min(100%, 1500px); min-height: calc(100vh - 78px); margin: 0 auto; padding: 29px 31px 44px; }
 
 .staff-page-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 23px; }
 .staff-page-heading h1 { color: #20384d; font-size: clamp(22px, 2.1vw, 28px); font-weight: 700; letter-spacing: -.5px; line-height: 1.2; }
@@ -237,14 +237,14 @@
   .staff-sidebar.is-open { transform: translateX(0); box-shadow: 12px 0 30px rgba(8,28,44,.16); }
   .staff-mobile-scrim { position: fixed; z-index: 25; inset: 0; display: block; background: rgba(10,27,41,.28); }
   .staff-main { margin-left: 0; }
-  .staff-topbar { min-height: 62px; padding: 0 14px; }
+  .staff-topbar { min-height: 64px; padding: 0 14px; }
   .staff-mobile-menu { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; }
   .staff-topbar-brand { display: none; }
   .staff-topbar-title { margin-left: 0; padding-left: 0; border-left: 0; }
   .staff-topbar-title strong { font-size: 12px; }
   .staff-topbar-title span { display: none; }
   .staff-branch-chip { max-width: 145px; padding: 7px 8px; }
-  .staff-content { min-height: calc(100vh - 62px); padding: 22px 15px 32px; }
+  .staff-content { min-height: calc(100vh - 64px); padding: 22px 15px 32px; }
   .staff-page-heading { align-items: flex-start; flex-direction: column; }
   .staff-heading-date { align-self: flex-start; }
   .staff-dashboard-heading-actions { flex-wrap: wrap; }

@@ -19,7 +19,7 @@
 .admin-appt-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
 .admin-appt-filter-hint { margin:-6px 0 12px; color:#a62f2b; font-size:11px; }
 .admin-appt-table-wrap { overflow-x:auto; border:1px solid var(--admin-line); border-radius:7px; }
-.admin-appt-table { width:100%; min-width:900px; border-collapse:collapse; font-size:11px; }
+.admin-appt-table { width:100%; min-width:1160px; border-collapse:collapse; font-size:11px; }
 .admin-appt-table th { height:42px; padding:0 11px; color:var(--admin-muted); background:#f0f5f8; font-size:10px; font-weight:700; letter-spacing:.03em; text-align:left; white-space:nowrap; }
 .admin-appt-table th:first-child,.admin-appt-table td:first-child { padding-left:13px; }
 .admin-appt-table td { padding:10px 11px; border-top:1px solid var(--admin-line); color:var(--admin-ink); vertical-align:middle; }
@@ -63,11 +63,7 @@
 .admin-appt-details-grid small { color:var(--admin-muted); font-size:10px; }
 .admin-appt-details-grid strong { color:var(--admin-ink); font-size:12px; font-weight:600; line-height:1.5; overflow-wrap:anywhere; }
 .admin-appt-detail-wide { grid-column:1/-1; }
-.admin-appt-detail-actions { display:flex; justify-content:flex-end; }
-.admin-appt-cancel-details { display:grid; gap:8px; }
-.admin-appt-cancel-details p { display:flex; justify-content:space-between; gap:16px; margin:0; color:var(--admin-muted); font-size:11px; }
-.admin-appt-cancel-details strong { color:var(--admin-ink); text-align:right; }
-.admin-appt-cancel-details .admin-appt-cancel-warning { display:block; margin-top:4px; color:#a62f2b; }
+.admin-appt-read-only { margin:0; color:var(--admin-muted); font-size:11px; line-height:1.5; }
 .admin-appointments button:focus-visible { outline:2px solid #7bc5f5; outline-offset:2px; }
 @media(max-width:1120px) { .admin-appt-filters { grid-template-columns:repeat(3,minmax(0,1fr)); } .admin-appt-search { grid-column:1/-1; } }
 @media(max-width:680px) {

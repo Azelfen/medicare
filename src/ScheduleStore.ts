@@ -1,5 +1,7 @@
 import { collection, doc, getDoc, getDocs, query, runTransaction, where } from 'firebase/firestore';
 import { db } from './firebase';
+import { prepareAdminActivity } from './ActivityRecording';
+import { prepareStaffScheduleActivity } from './ActivityRecording';
 import { createReservationLedger } from './ReservationLedger';
 import { reservationLedgerKey } from './ReservationLedger';
 import { doctorCanCoverReservation } from './doctorstorage';
@@ -106,7 +108,12 @@ function scheduleForFirestore(schedule: Schedule) {
   };
 }
 
-async function changeSchedule(branchId: string, change: (schedule: Schedule) => Schedule, configureHours = false): Promise<Schedule> {
+async function changeSchedule(
+  branchId: string,
+  change: (schedule: Schedule) => Schedule,
+  configureHours = false,
+  activity?: Awaited<ReturnType<typeof prepareAdminActivity>>
+): Promise<Schedule> {
   const reference = doc(db, 'schedules', branchId);
   return runTransaction(db, async transaction => {
     const snapshot = await transaction.get(reference);
@@ -115,9 +122,13 @@ async function changeSchedule(branchId: string, change: (schedule: Schedule) => 
       throw new Error('Set and save this branch’s operating hours before editing blocked times or closed dates.');
     }
     const updated = change(current);
-    const data = scheduleForFirestore({ ...updated, hoursConfigured: true });
+    const data = {
+      ...scheduleForFirestore({ ...updated, hoursConfigured: true }),
+      ...(activity ? { lastActivityId: activity.activityId } : {})
+    };
     if (snapshot.exists()) transaction.set(reference, data, { merge: true });
     else transaction.set(reference, { ...data, blockedSlots: [], closedDates: [] });
+    if (activity) transaction.set(activity.activityRef, activity.record);
     return updated;
   });
 }
@@ -130,7 +141,11 @@ export async function saveScheduleHours(branchId: string, hours: Pick<Schedule, 
   if (operatingDays.length === 0 || operatingDays.length !== hours.operatingDays.length) {
     throw new Error('Select at least one valid operating day.');
   }
-  return changeSchedule(branchId, current => ({ ...current, ...hours, operatingDays, hoursConfigured: true }), true);
+  const activity = await prepareAdminActivity({
+    action: 'schedule.updated', targetType: 'schedule', targetId: branchId,
+    targetName: 'Branch schedule', branchId
+  });
+  return changeSchedule(branchId, current => ({ ...current, ...hours, operatingDays, hoursConfigured: true }), true, activity);
 }
 
 export async function updateBlockedSlots(branchId: string, add: string[], remove: string[]) {
@@ -152,6 +167,9 @@ export async function updateBlockedSlots(branchId: string, add: string[], remove
     const existingBooked = await getDocs(query(collection(db, 'slots'), where('branchId', '==', branchId), where('dateKey', '==', dateKey)));
     const legacyBookedKeys = new Set(existingBooked.docs.filter(item => !item.id.includes('__')).map(item => item.data().slotKey as string));
     if (change.add.some(key => legacyBookedKeys.has(key))) throw new Error('A requested interval contains an existing legacy appointment.');
+    const activityAction = change.add.length && change.remove.length ? 'schedule.exceptionsUpdated'
+      : change.add.length ? 'schedule.blocked' : 'schedule.unblocked';
+    const activity = await prepareStaffScheduleActivity(branchId, activityAction);
     await runTransaction(db, async transaction => {
       const scheduleRef = doc(db, 'schedules', branchId);
       const ledgerRef = doc(db, 'slots', `${branchId}__${dateKey}`);
@@ -166,7 +184,13 @@ export async function updateBlockedSlots(branchId: string, add: string[], remove
       const blockedIntervals = { ...ledger.blockedIntervals };
       change.add.forEach(key => { blockedIntervals[key] = true; });
       change.remove.forEach(key => { delete blockedIntervals[key]; });
-      transaction.set(ledgerRef, { ...ledger, blockedIntervals, lastMutation: null });
+      transaction.set(ledgerRef, {
+        ...ledger,
+        blockedIntervals,
+        lastMutation: null,
+        ...(activity ? { lastActivityId: activity.activityId } : {})
+      });
+      if (activity) transaction.set(activity.activityRef, activity.record(dateKey, `Schedule exceptions ${dateKey}`));
     });
   }
 }
@@ -177,6 +201,7 @@ export async function updateClosedDate(branchId: string, dateKey: string, reason
     : null;
   const hasLegacyReservations = existingBooked?.docs.some(item => !item.id.includes('__')) ?? false;
   if (hasLegacyReservations) throw new Error('This date contains existing appointments. The closure was not saved.');
+  const activity = await prepareStaffScheduleActivity(branchId, reason === null ? 'schedule.reopened' : 'schedule.closed');
   await runTransaction(db, async transaction => {
     const scheduleRef = doc(db, 'schedules', branchId);
     const ledgerRef = doc(db, 'slots', `${branchId}__${dateKey}`);
@@ -188,7 +213,14 @@ export async function updateClosedDate(branchId: string, dateKey: string, reason
     if (reason !== null && Object.keys(ledger.reservations).length > 0) {
       throw new Error('This date contains existing appointments. The closure was not saved.');
     }
-    transaction.set(ledgerRef, { ...ledger, isClosed: reason !== null, closedReason: reason?.trim() || null, lastMutation: null });
+    transaction.set(ledgerRef, {
+      ...ledger,
+      isClosed: reason !== null,
+      closedReason: reason?.trim() || null,
+      lastMutation: null,
+      ...(activity ? { lastActivityId: activity.activityId } : {})
+    });
+    if (activity) transaction.set(activity.activityRef, activity.record(dateKey, `Branch closure ${dateKey}`));
     if (reason === null && schedule.legacyClosedDateKeys && dateKey in schedule.legacyClosedDateKeys) {
       const remainingLegacyClosures = { ...schedule.legacyClosedDateKeys };
       delete remainingLegacyClosures[dateKey];

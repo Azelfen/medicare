@@ -3,6 +3,8 @@ import { Activity, Building2, CalendarDays, CircleHelp, Stethoscope } from 'luci
 import { fetchAdminDashboardData, initialAdminDashboardLiveCounts, subscribeAdminDashboardCounts } from './AdminDashboardStore';
 import type { AdminDashboardData, AdminDashboardLiveCounts } from './AdminDashboardStore';
 import { toDateKey } from './AppointmentsStore';
+import { activityActionLabel, fetchRecentActivityLogs, formatActivityTime } from './ActivityLogsStore';
+import type { ActivityLogRecord } from './ActivityLogsStore';
 
 function MetricCard({ label, value, detail }: { label: string; value: number | null; detail: string }) {
   return <article className="admin-metric-card">
@@ -16,6 +18,9 @@ export function AdminDashboard() {
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [liveCounts, setLiveCounts] = useState<AdminDashboardLiveCounts>(initialAdminDashboardLiveCounts);
   const [loading, setLoading] = useState(true);
+  const [recentActivity, setRecentActivity] = useState<ActivityLogRecord[]>([]);
+  const [activityLoading, setActivityLoading] = useState(true);
+  const [activityError, setActivityError] = useState(false);
   const [todayKey] = useState(() => toDateKey(new Date()));
 
   useEffect(() => {
@@ -30,6 +35,20 @@ export function AdminDashboard() {
   }, [todayKey]);
 
   useEffect(() => subscribeAdminDashboardCounts(setLiveCounts), []);
+
+  useEffect(() => {
+    let current = true;
+    fetchRecentActivityLogs(5).then(records => {
+      if (!current) return;
+      setRecentActivity(records);
+      setActivityError(false);
+    }).catch(() => {
+      if (current) setActivityError(true);
+    }).finally(() => {
+      if (current) setActivityLoading(false);
+    });
+    return () => { current = false; };
+  }, []);
 
   const activeBranches = data?.branches?.filter(branch => branch.active).length ?? null;
   const activeDoctors = data?.doctors?.filter(doctor => doctor.active).length ?? null;
@@ -126,11 +145,19 @@ export function AdminDashboard() {
           </div>
           <Activity size={17} aria-hidden="true" />
         </div>
-        <div className="admin-panel-state admin-empty-state">
-          <Stethoscope size={23} />
-          <strong>No activity events recorded yet</strong>
-          <span>Activity logs are not connected in Stage 1.</span>
-        </div>
+        {activityLoading ? <div className="admin-panel-state"><span className="admin-spinner" /> Loading recent activity…</div>
+          : activityError ? <div className="admin-panel-state" role="alert">Recent activity is unavailable. Check Admin access and refresh the page.</div>
+          : recentActivity.length === 0 ? <div className="admin-panel-state admin-empty-state">
+              <Stethoscope size={23} />
+              <strong>No activity records yet</strong>
+              <span>Recorded system actions will appear here when activity recording is enabled.</span>
+            </div>
+          : <ul className="admin-recent-activity" aria-label="Latest system activity">
+              {recentActivity.map(record => <li key={record.id}>
+                <span className="admin-recent-activity-icon"><Activity size={14} aria-hidden="true" /></span>
+                <div><strong>{record.actorName}</strong><span>{activityActionLabel(record.action)} · {record.targetName}</span><small>{record.branchName || 'System-wide'} · {formatActivityTime(record.createdAt)}</small></div>
+              </li>)}
+            </ul>}
       </section>
     </div>
   </>;

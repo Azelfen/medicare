@@ -36,6 +36,14 @@ const pageTitle: Record<StaffPage, string> = {
   services: 'Service Availability'
 };
 
+const pageSubtitle: Record<StaffPage, string> = {
+  dashboard: 'A summary of appointments and activity at your branch',
+  appointments: 'Review and manage appointments at your branch',
+  schedule: 'Review operating hours and temporary closures',
+  doctors: 'Review doctors and their working availability',
+  services: 'Review services available at your branch'
+};
+
 function manilaToday() {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit'
@@ -149,9 +157,9 @@ export function StaffPortal() {
         <button type="button" className="staff-mobile-menu" aria-label={mobileNavOpen ? 'Close menu' : 'Open menu'} onClick={() => setMobileNavOpen(value => !value)}>
           {mobileNavOpen ? <X size={20} /> : <Menu size={20} />}
         </button>
-        <div className="staff-topbar-brand"><span className="staff-topbar-mark"><Plus size={17} strokeWidth={3} /></span><span>MediCare Clinic</span></div>
-        <div className="staff-topbar-title"><strong>{pageTitle[page]}</strong><span>Branch operations and appointment coordination</span></div>
-        <div className="staff-branch-chip"><MapPin size={15} /><span>{branch?.name || 'Assigned branch'}</span></div>
+        <div className="staff-topbar-brand"><span className="staff-topbar-mark" aria-hidden="true"><Plus size={17} strokeWidth={3} /></span><span>MediCare Clinic</span></div>
+        <div className="staff-topbar-title"><strong>{pageTitle[page]}</strong><span>{pageSubtitle[page]}</span></div>
+        <div className="staff-branch-chip" aria-label={`Assigned branch: ${branch?.name || 'Unavailable'}`}><MapPin size={15} /><span>{branch?.name || 'Assigned branch'}</span></div>
       </header>
       <main className="staff-content">
         {page === 'dashboard' && <StaffDashboard branch={branch} branchId={branchId} />}

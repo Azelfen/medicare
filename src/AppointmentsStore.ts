@@ -3,6 +3,7 @@ import { collection, deleteField, doc, FieldPath, getDoc, getDocs, query, runTra
 import type { DocumentData } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { ApiError } from './api';
+import { activityRecord, prepareActivityActor } from './ActivityRecording';
 import {
   ReservationConflictError,
   createReservationLedger,
@@ -163,7 +164,8 @@ function ledgerFromSnapshot(branchId: string, dateKey: string, data: DocumentDat
       : Object.fromEntries(legacyBlocks.map(key => [key, true])),
     isClosed: typeof data?.isClosed === 'boolean' ? data.isClosed : Boolean(legacyClosure),
     closedReason: typeof data?.closedReason === 'string' ? data.closedReason : legacyClosure?.reason ?? null,
-    lastMutation: data?.lastMutation && typeof data.lastMutation === 'object' ? data.lastMutation : null
+    lastMutation: data?.lastMutation && typeof data.lastMutation === 'object' ? data.lastMutation : null,
+    ...(typeof data?.lastActivityId === 'string' ? { lastActivityId: data.lastActivityId } : {})
   };
 }
 
@@ -227,7 +229,7 @@ export async function fetchAdminAppointmentReportRecords(dateFrom?: string, date
   });
 }
 
-export function allowedAdminAppointmentTransitions(status: AppointmentStatus): AppointmentStatus[] {
+export function allowedStaffAppointmentTransitions(status: AppointmentStatus): AppointmentStatus[] {
   if (status === 'Requested') return ['Upcoming', 'Cancelled'];
   if (status === 'Upcoming') return ['Completed', 'Cancelled'];
   return [];
@@ -490,6 +492,7 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
 
   const serviceAssignment = await fetchServiceAssignmentForBooking(request.serviceId, request.branchId);
   if (!serviceAssignment?.enabled) throw new ApiError('This service is not available at the selected branch.', 409);
+  const actor = await prepareActivityActor('patient');
   const branchRef = doc(db, 'branches', request.branchId);
   const scheduleRef = doc(db, 'schedules', request.branchId);
   const serviceRef = doc(db, 'services', request.serviceId);
@@ -526,6 +529,7 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
   for (const candidate of doctorsWhoCanWork) {
     const appointmentRef = previousRef ?? doc(collection(db, 'appointments'));
     const changeRef = previousRef ? doc(collection(db, 'appointments', appointmentRef.id, 'changes')) : null;
+    const activityRef = doc(collection(db, 'activityLogs'));
     const doctorRef = doc(db, 'doctors', candidate.id);
     try {
       const result = await runTransaction(db, async transaction => {
@@ -643,6 +647,7 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
           doctorPreference: assignedPreference,
           preferredDoctorId: request.preferredDoctorId,
           reservationIntervalKeys: intervals.map(interval => reservationLedgerKey(candidate.id, interval.time)),
+          lastActivityId: activityRef.id,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         };
@@ -666,6 +671,7 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
             reservationIntervalKeys: appointmentData.reservationIntervalKeys,
             rescheduleReason: request.rescheduleReason?.trim() ?? '',
             lastChangeId: changeRef!.id,
+            lastActivityId: activityRef.id,
             updatedAt: serverTimestamp()
           });
           transaction.set(changeRef!, {
@@ -679,6 +685,11 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
           transaction.set(appointmentRef, appointmentData);
         }
         transaction.set(ledgerRef, { ...nextLedger, lastMutation: mutation });
+        transaction.set(activityRef, activityRecord(
+          actor,
+          previousRef ? 'appointment.rescheduled' : 'appointment.created',
+          'appointment', reference, 'Appointment', request.branchId, branchSnapshot.data().name
+        ));
           return { ...appointmentData, createdAt: Date.now(), reference, rescheduleReason: '', rescheduledFrom: '' } as Appointment;
       });
       return result;
@@ -708,6 +719,7 @@ export async function requestAppointmentChange(
 ): Promise<string> {
   const user = requireUser();
   if (!request.reason.trim()) throw new ApiError('A reason is required for this request.', 400);
+  const actor = await prepareActivityActor('patient');
   if (request.kind === 'reschedule') {
     const dateError = bookingDateError(request.dateKey);
     if (dateError) throw new ApiError(dateError, 400);
@@ -715,6 +727,7 @@ export async function requestAppointmentChange(
   }
   const appointmentRef = doc(db, 'appointments', reference);
   const changeRef = doc(collection(db, 'appointments', reference, 'changes'));
+  const activityRef = doc(collection(db, 'activityLogs'));
   await runTransaction(db, async transaction => {
     const snapshot = await transaction.get(appointmentRef);
     if (!snapshot.exists() || snapshot.data().uid !== user.uid) throw new ApiError('Appointment not found.', 404);
@@ -729,7 +742,16 @@ export async function requestAppointmentChange(
         preferredSlot: displaySlot(parseAppointmentStart(request.slot)!), preferredDoctorId: request.preferredDoctorId, createdAt: serverTimestamp() }
       : { kind: 'cancellation', status: 'pending', branchId: data.branchId, reason: request.reason.trim(), createdAt: serverTimestamp() };
     transaction.set(changeRef, changeData);
-    transaction.update(appointmentRef, { pendingChangeId: changeRef.id, updatedAt: serverTimestamp() });
+    transaction.update(appointmentRef, {
+      pendingChangeId: changeRef.id,
+      lastActivityId: activityRef.id,
+      updatedAt: serverTimestamp()
+    });
+    transaction.set(activityRef, activityRecord(
+      actor,
+      request.kind === 'cancellation' ? 'appointment.cancellationRequested' : 'appointment.rescheduleRequested',
+      'appointment', reference, 'Appointment', data.branchId, data.branchName
+    ));
   });
   return changeRef.id;
 }
@@ -790,9 +812,11 @@ export async function decideStaffAppointmentChange(
 ): Promise<void> {
   if (!branchId.trim() || !reference.trim() || !changeId.trim()) throw new ApiError('A branch, appointment, and request are required.', 400);
   if (decisionNote.trim().length > 500) throw new ApiError('Decision notes must be 500 characters or fewer.', 400);
+  const actor = await prepareActivityActor('staff', branchId);
 
   const appointmentRef = doc(db, 'appointments', reference);
   const changeRef = doc(db, 'appointments', reference, 'changes', changeId);
+  const activityRef = doc(collection(db, 'activityLogs'));
 
   const initial = await getDoc(appointmentRef);
   if (!initial.exists() || initial.data().branchId !== branchId) throw new ApiError('Appointment not found in your assigned branch.', 404);
@@ -836,17 +860,24 @@ export async function decideStaffAppointmentChange(
       const released = releaseLedgerIntervals(ledger, before.doctorId, before.startTime, duration, reference);
       transaction.set(ledgerRef, { ...released, lastMutation: { kind: 'staffChangeRelease', key: keys[0], keys, reference, changeId } });
       transaction.update(appointmentRef, {
-        status: 'Cancelled', pendingChangeId: deleteField(), lastChangeId: changeId, updatedAt: serverTimestamp()
+        status: 'Cancelled', pendingChangeId: deleteField(), lastChangeId: changeId,
+        lastActivityId: activityRef.id, updatedAt: serverTimestamp()
       });
     } else {
       transaction.update(appointmentRef, {
-        pendingChangeId: deleteField(), lastChangeId: changeId, updatedAt: serverTimestamp()
+        pendingChangeId: deleteField(), lastChangeId: changeId,
+        lastActivityId: activityRef.id, updatedAt: serverTimestamp()
       });
     }
     transaction.update(changeRef, {
       status: decision === 'approve' ? 'approved' : 'rejected',
       decisionNote: decisionNote.trim(), decidedAt: serverTimestamp()
     });
+    transaction.set(activityRef, activityRecord(
+      actor,
+      decision === 'approve' ? 'appointment.changeApproved' : 'appointment.changeRejected',
+      'appointment', reference, 'Appointment', branchId, before.branchName
+    ));
   });
 
   if (changeData.kind !== 'reschedule' || decision === 'reject') {
@@ -1003,12 +1034,16 @@ export async function decideStaffAppointmentChange(
           reservationIntervalKeys: nextKeys,
           pendingChangeId: deleteField(),
           lastChangeId: changeId,
+          lastActivityId: activityRef.id,
           updatedAt: serverTimestamp()
         });
       batch.update(changeRef, {
           status: 'approved', actualDoctorId: candidate.id,
           decisionNote: decisionNote.trim(), decidedAt: serverTimestamp()
         });
+      batch.set(activityRef, activityRecord(
+        actor, 'appointment.changeApproved', 'appointment', reference, 'Appointment', branchId, branch.name
+      ));
       await batch.commit();
       return;
     } catch (error) {
@@ -1042,7 +1077,11 @@ export async function cancelAppointment(reference: string) {
 }
 
 async function cancelAppointmentAtomically(reference: string, expectedBranchId?: string, expectedUid?: string, requestedOnly = false): Promise<Appointment> {
+  const actor = expectedUid
+    ? await prepareActivityActor('patient')
+    : await prepareActivityActor('staff', expectedBranchId);
   const appointmentRef = doc(db, 'appointments', reference);
+  const activityRef = doc(collection(db, 'activityLogs'));
   const cancelled = await runTransaction(db, async transaction => {
     const snapshot = await transaction.get(appointmentRef);
     if (!snapshot.exists()) throw new ApiError('Appointment not found.', 404);
@@ -1090,30 +1129,15 @@ async function cancelAppointmentAtomically(reference: string, expectedBranchId?:
       }
       transaction.delete(slotRef);
     }
-    transaction.update(appointmentRef, { status: 'Cancelled' });
+    transaction.update(appointmentRef, {
+      status: 'Cancelled', lastActivityId: activityRef.id, updatedAt: serverTimestamp()
+    });
+    transaction.set(activityRef, activityRecord(
+      actor, 'appointment.cancelled', 'appointment', reference, 'Appointment', data.branchId, data.branchName
+    ));
     return toAppointment(snapshot.id, data);
   });
   return { ...cancelled, status: 'Cancelled' } as Appointment;
-}
-
-export async function transitionAdminAppointment(reference: string, nextStatus: AppointmentStatus): Promise<Appointment> {
-  const appointmentRef = doc(db, 'appointments', reference);
-  const snapshot = await getDoc(appointmentRef);
-  if (!snapshot.exists()) throw new ApiError('Appointment not found.', 404);
-
-  const data = snapshot.data();
-  const currentStatus = data.status as AppointmentStatus;
-  if (!allowedAdminAppointmentTransitions(currentStatus).includes(nextStatus)) {
-    throw new ApiError(`Appointment cannot move from ${currentStatus} to ${nextStatus}.`, 409);
-  }
-
-  if (nextStatus === 'Cancelled') {
-    return cancelAppointmentAtomically(reference);
-  } else {
-    await updateDoc(appointmentRef, { status: nextStatus });
-  }
-
-  return { ...toAppointment(snapshot.id, data), status: nextStatus };
 }
 
 /** Applies the approved Staff status transitions; Firestore rules enforce branch ownership and atomic slot release. */
@@ -1127,14 +1151,27 @@ export async function transitionStaffAppointment(reference: string, branchId: st
 
   const data = snapshot.data();
   const currentStatus = data.status as AppointmentStatus;
-  if (!allowedAdminAppointmentTransitions(currentStatus).includes(nextStatus)) {
+  if (!allowedStaffAppointmentTransitions(currentStatus).includes(nextStatus)) {
     throw new ApiError(`Appointment cannot move from ${currentStatus} to ${nextStatus}.`, 409);
   }
 
   if (nextStatus === 'Cancelled') {
     return cancelAppointmentAtomically(reference, branchId);
   } else {
-    await updateDoc(appointmentRef, { status: nextStatus });
+    const actor = await prepareActivityActor('staff', branchId);
+    const activityRef = doc(collection(db, 'activityLogs'));
+    const batch = writeBatch(db);
+    batch.update(appointmentRef, {
+      status: nextStatus,
+      lastActivityId: activityRef.id,
+      updatedAt: serverTimestamp()
+    });
+    batch.set(activityRef, activityRecord(
+      actor,
+      nextStatus === 'Upcoming' ? 'appointment.approved' : 'appointment.completed',
+      'appointment', reference, 'Appointment', branchId, data.branchName
+    ));
+    await batch.commit();
   }
 
   return { ...toAppointment(snapshot.id, data), status: nextStatus };

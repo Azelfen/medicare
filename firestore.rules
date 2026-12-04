@@ -13,6 +13,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/appointments/$(reference);
     }
 
+    function activityLogPath(activityId) {
+      return /databases/$(database)/documents/activityLogs/$(activityId);
+    }
+
     function slotPath(branchId, dateKey, slotKey) {
       return /databases/$(database)/documents/slots/$(branchId + '_' + dateKey + '_' + slotKey);
     }
@@ -133,7 +137,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'name', 'email', 'phone', 'role', 'branchId', 'active',
-          'provisioningId', 'provisioningStatus', 'createdAt', 'updatedAt'
+          'provisioningId', 'provisioningStatus', 'createdAt', 'updatedAt', 'lastActivityId'
         ])
         && data.name is string
         && data.name.size() > 0
@@ -153,7 +157,9 @@ service cloud.firestore {
         && data.provisioningId.matches('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$')
         && data.provisioningStatus in ['pending', 'auth-created', 'complete', 'failed']
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && data.lastActivityId is string
+        && data.lastActivityId.size() > 0;
     }
 
     function validStaffProfileCreate(uid) {
@@ -165,10 +171,20 @@ service cloud.firestore {
         && data.provisioningStatus == 'pending'
         && data.createdAt == request.time
         && data.updatedAt == request.time
-        && validBranch(data.branchId);
+        && validBranch(data.branchId)
+        && validAdminActivityEvent(data.lastActivityId, 'staff.created', 'staff', uid, data.name,
+          data.branchId, getAfter(branchPath(data.branchId)).data.name);
     }
 
-    function validStaffProfileUpdate() {
+    function staffActivityAction(before, after) {
+      return after.branchId != before.branchId
+        ? 'staff.branchTransferred'
+        : after.active != before.active
+          ? (after.active ? 'staff.activated' : 'staff.deactivated')
+          : 'staff.profileUpdated';
+    }
+
+    function validStaffProfileUpdate(uid) {
       let before = resource.data;
       let after = request.resource.data;
       return isAdmin()
@@ -176,14 +192,19 @@ service cloud.firestore {
         && after.role == 'staff'
         && validStaffProfileFields(after)
         && after.diff(before).affectedKeys().hasOnly([
-          'name', 'phone', 'branchId', 'active', 'provisioningStatus', 'updatedAt'
+          'name', 'phone', 'branchId', 'active', 'provisioningStatus', 'updatedAt', 'lastActivityId'
         ])
+        && after.diff(before).affectedKeys().hasAny(['name', 'phone', 'branchId', 'active', 'provisioningStatus'])
+        && after.lastActivityId is string
+        && (!('lastActivityId' in before) || after.lastActivityId != before.lastActivityId)
         && after.email == before.email
         && after.provisioningId == before.provisioningId
         && after.createdAt == before.createdAt
         && after.updatedAt == request.time
         && (after.branchId == before.branchId || validBranch(after.branchId))
-        && (!after.active || (after.provisioningStatus == 'complete' && validBranch(after.branchId)));
+        && (!after.active || (after.provisioningStatus == 'complete' && validBranch(after.branchId)))
+        && validAdminActivityEvent(after.lastActivityId, staffActivityAction(before, after), 'staff',
+          uid, after.name, after.branchId, getAfter(branchPath(after.branchId)).data.name);
     }
 
     function validBranch(branchId) {
@@ -264,7 +285,7 @@ service cloud.firestore {
           'reference', 'uid', 'branchId', 'branchName', 'branchAddress',
           'branchPhone', 'dateKey', 'slot', 'slotKey', 'fullName', 'email',
           'phone', 'reason', 'status', 'createdAt', 'rescheduleReason',
-          'rescheduledFrom', 'durationMinutes', 'reservationIntervalKeys'
+          'rescheduledFrom', 'durationMinutes', 'reservationIntervalKeys', 'lastActivityId'
         ])
         && reference == data.reference
         && data.uid == request.auth.uid
@@ -288,6 +309,9 @@ service cloud.firestore {
         && data.reservationIntervalKeys[0] == 'legacy__' + data.slotKey
         && data.status == 'Requested'
         && data.createdAt == request.time
+        && data.lastActivityId is string
+        && validOperationalActivityShape(data.lastActivityId, 'appointment.created', reference,
+          data.branchId, data.branchName, 'patient')
         && branch.data.active == true
         && validLegacyBranchHours(schedule.data, data)
         && slot.data.reference == reference
@@ -441,12 +465,15 @@ service cloud.firestore {
         // Every expected field is read and validated in the appointment and
         // reservation rules. Exact count rejects additions without the
         // quadratic hasAll/hasOnly cost on this larger document.
-        && data.keys().size() == 28
+        && data.keys().size() == 29
         && reference == data.reference
         && data.uid == request.auth.uid
         && data.status == 'Requested'
         && data.createdAt == request.time
         && data.updatedAt == request.time
+        && data.lastActivityId is string
+        && validOperationalActivityShape(data.lastActivityId, 'appointment.created', reference,
+          data.branchId, data.branchName, 'patient')
         && data.reservationIntervalKeys is list
         && data.reservationIntervalKeys.size() in [1, 2]
         && data.durationMinutes is int
@@ -496,7 +523,7 @@ service cloud.firestore {
         && before.status == 'Requested'
         && !('pendingChangeId' in before)
         && after.diff(before).affectedKeys().hasOnly(['dateKey', 'slot', 'slotKey', 'startTime', 'startHour', 'appointmentDate', 'appointmentAt',
-          'doctorId', 'doctorName', 'doctorPreference', 'preferredDoctorId', 'reservationIntervalKeys', 'rescheduleReason', 'lastChangeId', 'updatedAt'])
+          'doctorId', 'doctorName', 'doctorPreference', 'preferredDoctorId', 'reservationIntervalKeys', 'rescheduleReason', 'lastChangeId', 'lastActivityId', 'updatedAt'])
         && after.uid == before.uid
         && after.branchId == before.branchId
         && after.serviceId == before.serviceId
@@ -525,7 +552,10 @@ service cloud.firestore {
         && after.startTime == paddedHour(after.startHour) + ':00'
         && after.slot == displayTimeForHour(after.startHour)
         && validBranchHours(schedule.data, after)
-        && validDoctorLedgerState(ledger, after, reference);
+        && validDoctorLedgerState(ledger, after, reference)
+        && after.lastActivityId is string
+        && validOperationalActivityShape(after.lastActivityId, 'appointment.rescheduled', reference,
+          after.branchId, after.branchName, 'patient');
     }
 
     function validPatientPendingChangeParentUpdate(reference) {
@@ -537,11 +567,15 @@ service cloud.firestore {
         && before.uid == request.auth.uid
         && before.status == 'Upcoming'
         && !('pendingChangeId' in before)
-        && after.diff(before).affectedKeys().hasOnly(['pendingChangeId', 'updatedAt'])
+        && after.diff(before).affectedKeys().hasOnly(['pendingChangeId', 'lastActivityId', 'updatedAt'])
         && after.pendingChangeId is string
+        && after.lastActivityId is string
         && after.updatedAt == request.time
         && change.data.status == 'pending'
-        && change.data.kind in ['reschedule', 'cancellation'];
+        && change.data.kind in ['reschedule', 'cancellation']
+        && validOperationalActivityShape(after.lastActivityId,
+          change.data.kind == 'cancellation' ? 'appointment.cancellationRequested' : 'appointment.rescheduleRequested',
+          reference, after.branchId, after.branchName, 'patient');
     }
 
     function changePath(reference, changeId) {
@@ -624,11 +658,10 @@ service cloud.firestore {
           || (parentAfter.data.status == 'Upcoming'
             && parentAfter.data.doctorId == after.actualDoctorId
             && validStaffRescheduleChangeTime(before, after, parentAfter)))
-        && (profile.data.role == 'admin'
-          || (profile.data.role == 'staff'
-            && profile.data.active == true
-            && profile.data.provisioningStatus == 'complete'
-            && profile.data.branchId == before.branchId));
+        && profile.data.role == 'staff'
+        && profile.data.active == true
+        && profile.data.provisioningStatus == 'complete'
+        && profile.data.branchId == before.branchId;
     }
 
     function validLedgerBookingCreate(branchId, dateKey) {
@@ -934,8 +967,7 @@ service cloud.firestore {
       let reservationChanges = after.reservations.diff(before.reservations);
       let profile = get(userPath(request.auth.uid));
       let keys = appointment.data.reservationIntervalKeys;
-      let allowed = profile.data.role == 'admin'
-        || (profile.data.role == 'staff'
+      let allowed = (profile.data.role == 'staff'
           && profile.data.active == true
           && profile.data.provisioningStatus == 'complete'
           && profile.data.branchId == branchId
@@ -976,7 +1008,7 @@ service cloud.firestore {
 
     function validDoctor(data) {
       return data.keys().hasAll(['name', 'specialty', 'branchId', 'days', 'active'])
-        && data.keys().hasOnly(['name', 'specialty', 'branchId', 'days', 'active', 'availabilityWindows'])
+        && data.keys().hasOnly(['name', 'specialty', 'branchId', 'days', 'active', 'availabilityWindows', 'lastActivityId'])
         && data.name is string
         && data.specialty is string
         && data.branchId is string
@@ -988,13 +1020,29 @@ service cloud.firestore {
 
     function validDoctorCreate(data) {
       return validDoctor(data)
+        && data.lastActivityId is string
+        && data.lastActivityId.size() > 0
         && (!('availabilityWindows' in data) || validEmptyDoctorAvailability(data.availabilityWindows));
     }
 
-    function validAdminDoctorUpdate() {
+    function doctorActivityAction(before, after) {
+      return after.active != before.active
+        ? (after.active ? 'doctor.activated' : 'doctor.deactivated')
+        : after.branchId != before.branchId ? 'doctor.branchTransferred' : 'doctor.updated';
+    }
+
+    function validAdminDoctorUpdate(doctorId) {
       return isAdmin()
         && validDoctor(request.resource.data)
-        && validDoctorAvailabilityChange(resource.data, request.resource.data);
+        && request.resource.data.lastActivityId is string
+        && (!('lastActivityId' in resource.data)
+          || request.resource.data.lastActivityId != resource.data.lastActivityId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasAny(['name', 'specialty', 'branchId', 'days', 'active', 'availabilityWindows'])
+        && validDoctorAvailabilityChange(resource.data, request.resource.data)
+        && validAdminActivityEvent(request.resource.data.lastActivityId,
+          doctorActivityAction(resource.data, request.resource.data), 'doctor', doctorId,
+          request.resource.data.name, request.resource.data.branchId,
+          getAfter(branchPath(request.resource.data.branchId)).data.name);
     }
 
     // The fixed weekday-key set is bounded. Availability changes are written
@@ -1065,19 +1113,291 @@ service cloud.firestore {
     }
 
     function validBranchDocument(data) {
-      return data.keys().hasAll(['order', 'name', 'address', 'phone', 'hours', 'active'])
-        && data.keys().hasOnly(['order', 'name', 'address', 'phone', 'hours', 'active'])
+      return data.keys().hasAll(['order', 'name', 'address', 'phone', 'hours', 'active', 'lastActivityId'])
+        && data.keys().hasOnly(['order', 'name', 'address', 'phone', 'hours', 'active', 'lastActivityId'])
         && data.order is int
         && data.name is string
         && data.address is string
         && data.phone is string
         && data.hours is string
-        && data.active is bool;
+        && data.active is bool
+        && data.lastActivityId is string
+        && data.lastActivityId.size() > 0;
+    }
+
+    function validActivityEvent(activityId, action, branchId, branchName) {
+      let eventPath = activityLogPath(activityId);
+      let event = getAfter(eventPath);
+      let actor = get(userPath(request.auth.uid));
+      return existsAfter(eventPath)
+        && event.data.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.data.actorUid == request.auth.uid
+        && actor.data.role == 'admin'
+        && event.data.actorRole == 'admin'
+        && event.data.actorName == actor.data.name
+        && event.data.action == action
+        && event.data.targetType == 'branch'
+        && event.data.targetId == branchId
+        && event.data.targetName == branchName
+        && event.data.branchId == branchId
+        && event.data.branchName == branchName
+        && event.data.createdAt == request.time;
+    }
+
+    function validActivityEnvelope(event) {
+      let actor = get(userPath(request.auth.uid));
+      return event.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.actorUid == request.auth.uid
+        && actor.data.role == 'admin'
+        && event.actorRole == 'admin'
+        && event.actorName == actor.data.name
+        && event.targetType in ['branch', 'staff', 'doctor', 'service', 'schedule']
+        && event.targetId is string
+        && event.targetName is string
+        && ((event.branchId == null && event.branchName == null)
+          || (event.branchId is string && event.branchId.size() > 0
+            && event.branchName is string && event.branchName.size() > 0))
+        && event.createdAt == request.time;
+    }
+
+    function validAdminActivityEvent(activityId, action, targetType, targetId, targetName, branchId, branchName) {
+      let eventPath = activityLogPath(activityId);
+      let event = getAfter(eventPath);
+      let actor = get(userPath(request.auth.uid));
+      return existsAfter(eventPath)
+        && event.data.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.data.actorUid == request.auth.uid
+        && actor.data.role == 'admin'
+        && event.data.actorRole == 'admin'
+        && event.data.actorName == actor.data.name
+        && event.data.action == action
+        && event.data.targetType == targetType
+        && event.data.targetId == targetId
+        && event.data.targetName == targetName
+        && event.data.branchId == branchId
+        && event.data.branchName == branchName
+        && event.data.createdAt == request.time;
+    }
+
+    function validStaffActivityCreate(activityId) {
+      let event = request.resource.data;
+      let target = getAfter(userPath(event.targetId));
+      let branch = getAfter(branchPath(event.branchId));
+      return validActivityEnvelope(event)
+        && event.targetType == 'staff'
+        && event.action in ['staff.created', 'staff.profileUpdated', 'staff.branchTransferred', 'staff.activated', 'staff.deactivated']
+        && event.branchId is string
+        && event.targetId != request.auth.uid
+        && existsAfter(userPath(event.targetId))
+        && target.data.role == 'staff'
+        && target.data.lastActivityId == activityId
+        && target.data.name == event.targetName
+        && target.data.branchId == event.branchId
+        && existsAfter(branchPath(event.branchId))
+        && branch.data.name == event.branchName;
+    }
+
+    function validDoctorActivityCreate(activityId) {
+      let event = request.resource.data;
+      let targetPath = /databases/$(database)/documents/doctors/$(event.targetId);
+      let target = getAfter(targetPath);
+      let branch = getAfter(branchPath(event.branchId));
+      return validActivityEnvelope(event)
+        && event.targetType == 'doctor'
+        && event.action in ['doctor.created', 'doctor.updated', 'doctor.branchTransferred', 'doctor.activated', 'doctor.deactivated']
+        && existsAfter(targetPath)
+        && target.data.lastActivityId == activityId
+        && target.data.name == event.targetName
+        && target.data.branchId == event.branchId
+        && existsAfter(branchPath(event.branchId))
+        && branch.data.name == event.branchName;
+    }
+
+    function validDoctorDeleteActivityCreate(activityId) {
+      let event = request.resource.data;
+      let targetPath = /databases/$(database)/documents/doctors/$(event.targetId);
+      let target = get(targetPath);
+      let branch = getAfter(branchPath(event.branchId));
+      return validActivityEnvelope(event)
+        && event.targetType == 'doctor'
+        && event.action == 'doctor.deleted'
+        && activityId == 'doctor-deleted-' + event.targetId
+        && exists(targetPath)
+        && !existsAfter(targetPath)
+        && target.data.name == event.targetName
+        && target.data.branchId == event.branchId
+        && existsAfter(branchPath(event.branchId))
+        && branch.data.name == event.branchName;
+    }
+
+    function validServiceActivityCreate(activityId) {
+      let event = request.resource.data;
+      let targetPath = servicePath(event.targetId);
+      let target = getAfter(targetPath);
+      return validActivityEnvelope(event)
+        && event.targetType == 'service'
+        && event.action in ['service.created', 'service.updated', 'service.activated', 'service.deactivated', 'service.branchAssignments.updated']
+        && event.branchId == null
+        && event.branchName == null
+        && existsAfter(targetPath)
+        && target.data.lastActivityId == activityId
+        && target.data.name == event.targetName
+        && target.data.updatedAt == request.time;
+    }
+
+    function validScheduleActivityCreate(activityId) {
+      let event = request.resource.data;
+      let targetPath = /databases/$(database)/documents/schedules/$(event.targetId);
+      let target = getAfter(targetPath);
+      let branch = getAfter(branchPath(event.branchId));
+      return validActivityEnvelope(event)
+        && event.targetType == 'schedule'
+        && event.action == 'schedule.updated'
+        && event.targetId == event.branchId
+        && event.targetName == 'Branch schedule'
+        && existsAfter(targetPath)
+        && target.data.lastActivityId == activityId
+        && existsAfter(branchPath(event.branchId))
+        && branch.data.name == event.branchName;
+    }
+
+    function validOperationalActivityShape(activityId, event, targetId, branchId, branchName, actorRole) {
+      let eventPath = activityLogPath(activityId);
+      let actual = getAfter(eventPath);
+      return existsAfter(eventPath)
+        && actual.data.actorUid == request.auth.uid
+        && actual.data.action == event
+        && actual.data.targetType == 'appointment'
+        && actual.data.targetId == targetId
+        && actual.data.branchId == branchId;
+    }
+
+    function validAppointmentActivityCreate(activityId) {
+      let event = request.resource.data;
+      let actor = get(userPath(request.auth.uid));
+      let targetPath = appointmentPath(event.targetId);
+      let appointment = getAfter(targetPath);
+      let actorIsPatient = actor.data.role == 'patient'
+        && event.actorRole == 'patient' && event.actorName == 'Patient'
+        && appointment.data.uid == request.auth.uid;
+      let actorIsStaff = actor.data.role == 'staff'
+        && event.actorRole == 'staff' && event.actorName == actor.data.name
+        && actor.data.active == true && actor.data.provisioningStatus == 'complete'
+        && actor.data.branchId == appointment.data.branchId;
+      return event.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.actorUid == request.auth.uid
+        && event.actorRole in ['patient', 'staff']
+        && event.targetType == 'appointment'
+        && event.targetName == 'Appointment'
+        && event.targetId is string
+        && existsAfter(targetPath)
+        && appointment.data.reference == event.targetId
+        && appointment.data.lastActivityId == activityId
+        && event.branchId == appointment.data.branchId
+        && event.branchName == appointment.data.branchName
+        && event.createdAt == request.time
+        && ((actorIsPatient && event.action in ['appointment.created', 'appointment.cancelled', 'appointment.rescheduled',
+              'appointment.cancellationRequested', 'appointment.rescheduleRequested'])
+          || (actorIsStaff && event.action in ['appointment.approved', 'appointment.completed', 'appointment.cancelled',
+              'appointment.changeApproved', 'appointment.changeRejected']));
+    }
+
+    function validStaffScheduleActivityCreate(activityId) {
+      let event = request.resource.data;
+      let actor = get(userPath(request.auth.uid));
+      let branch = getAfter(branchPath(event.branchId));
+      let ledgerPathValue = ledgerPath(event.branchId, event.targetId);
+      let ledger = getAfter(ledgerPathValue);
+      let beforeBlocks = exists(ledgerPathValue) && 'blockedIntervals' in get(ledgerPathValue).data
+        ? get(ledgerPathValue).data.blockedIntervals : {};
+      let beforeClosed = exists(ledgerPathValue) && 'isClosed' in get(ledgerPathValue).data
+        ? get(ledgerPathValue).data.isClosed : false;
+      return event.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && actor.data.role == 'staff' && actor.data.active == true
+        && actor.data.provisioningStatus == 'complete' && actor.data.branchId == event.branchId
+        && event.actorUid == request.auth.uid && event.actorName == actor.data.name && event.actorRole == 'staff'
+        && event.targetType == 'schedule' && event.targetId is string
+        && event.targetId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && ((event.action in ['schedule.blocked', 'schedule.unblocked', 'schedule.exceptionsUpdated']
+          && event.targetName == 'Schedule exceptions ' + event.targetId)
+          || (event.action in ['schedule.closed', 'schedule.reopened']
+            && event.targetName == 'Branch closure ' + event.targetId))
+        && existsAfter(ledgerPath(event.branchId, event.targetId))
+        && ledger.data.branchId == event.branchId
+        && ledger.data.dateKey == event.targetId
+        && ledger.data.lastActivityId == activityId
+        && existsAfter(branchPath(event.branchId)) && branch.data.active == true
+        && branch.data.name == event.branchName
+        && event.createdAt == request.time
+        && ((event.action == 'schedule.blocked'
+            && ledger.data.isClosed == false
+            && ledger.data.blockedIntervals.diff(beforeBlocks).addedKeys().size() > 0
+            && ledger.data.blockedIntervals.diff(beforeBlocks).removedKeys().size() == 0)
+          || (event.action == 'schedule.unblocked'
+            && ledger.data.isClosed == beforeClosed
+            && ledger.data.blockedIntervals.diff(beforeBlocks).removedKeys().size() > 0
+            && ledger.data.blockedIntervals.diff(beforeBlocks).addedKeys().size() == 0)
+          || (event.action == 'schedule.exceptionsUpdated'
+            && ledger.data.blockedIntervals.diff(beforeBlocks).addedKeys().size() > 0
+            && ledger.data.blockedIntervals.diff(beforeBlocks).removedKeys().size() > 0)
+          || (event.action == 'schedule.closed' && beforeClosed == false && ledger.data.isClosed == true)
+          || (event.action == 'schedule.reopened' && beforeClosed == true && ledger.data.isClosed == false));
+    }
+
+    function validStaffScheduleActivitySource(branchId, dateKey, activityId) {
+      let path = activityLogPath(activityId);
+      let event = getAfter(path);
+      let branch = getAfter(branchPath(branchId));
+      return activityId is string
+        && existsAfter(path)
+        && event.data.actorUid == request.auth.uid
+        && event.data.actorRole == 'staff'
+        && event.data.action in ['schedule.blocked', 'schedule.unblocked', 'schedule.exceptionsUpdated', 'schedule.closed', 'schedule.reopened']
+        && event.data.targetType == 'schedule'
+        && event.data.targetId == dateKey
+        && event.data.targetName == (event.data.action in ['schedule.blocked', 'schedule.unblocked', 'schedule.exceptionsUpdated']
+          ? 'Schedule exceptions ' + dateKey : 'Branch closure ' + dateKey)
+        && event.data.branchId == branchId
+        && event.data.branchName == branch.data.name
+        && event.data.createdAt == request.time;
+    }
+
+    function validBranchActivityCreate(activityId) {
+      let event = request.resource.data;
+      let branchPath = /databases/$(database)/documents/branches/$(event.targetId);
+      let branchAfter = getAfter(branchPath);
+      return validActivityEnvelope(event)
+        && ((event.action == 'branch.created'
+            && existsAfter(branchPath)
+            && branchAfter.data.lastActivityId == activityId
+            && branchAfter.data.name == event.targetName)
+          || (event.action == 'branch.updated'
+            && exists(branchPath)
+            && existsAfter(branchPath)
+            && branchAfter.data.lastActivityId == activityId
+            && branchAfter.data.name == event.targetName));
+    }
+
+    function validBranchActivityDeleteCreate(activityId) {
+      let event = request.resource.data;
+      let branchPath = /databases/$(database)/documents/branches/$(event.targetId);
+      let branchBefore = get(branchPath);
+      return validActivityEnvelope(event)
+        && event.action == 'branch.deleted'
+        && activityId == 'branch-deleted-' + event.targetId
+        && exists(branchPath)
+        && !existsAfter(branchPath)
+        && branchBefore.data.name == event.targetName;
     }
 
     function validSchedule(data) {
       return data.keys().hasAll(['open', 'close', 'duration', 'blockedSlots', 'closedDates'])
-        && data.keys().hasOnly(['open', 'close', 'duration', 'operatingDays', 'blockedSlots', 'closedDates', 'legacyClosedDateKeys', 'legacyClosureMutation'])
+        && data.keys().hasOnly(['open', 'close', 'duration', 'operatingDays', 'blockedSlots', 'closedDates', 'legacyClosedDateKeys', 'legacyClosureMutation', 'lastActivityId'])
         && data.open is string
         && data.open.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
         && data.close is string
@@ -1184,12 +1504,19 @@ service cloud.firestore {
     function validStaffAppointmentTransition(reference, profile) {
       return validAppointmentChangeDecision(reference, profile)
         || (staffOwnsBranch(resource.data.branchId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'lastActivityId', 'updatedAt'])
           && ((resource.data.status == 'Requested'
               && request.resource.data.status in ['Upcoming', 'Cancelled'])
             || (resource.data.status == 'Upcoming'
               && request.resource.data.status in ['Completed', 'Cancelled']))
-          && (request.resource.data.status != 'Cancelled' || staffCancellationReleasesSlot()));
+          && request.resource.data.lastActivityId is string
+          && request.resource.data.updatedAt == request.time
+          && (request.resource.data.status != 'Cancelled' || staffCancellationReleasesSlot())
+          && validOperationalActivityShape(request.resource.data.lastActivityId,
+            resource.data.status == 'Requested' && request.resource.data.status == 'Upcoming'
+              ? 'appointment.approved'
+              : request.resource.data.status == 'Completed' ? 'appointment.completed' : 'appointment.cancelled',
+            reference, resource.data.branchId, resource.data.branchName, 'staff'));
     }
 
     function validAppointmentChangeDecision(reference, profile) {
@@ -1206,22 +1533,25 @@ service cloud.firestore {
         && change.data.status in ['approved', 'rejected'];
       let rejected = change.data.status == 'rejected'
         && after.status == before.status
-        && after.diff(before).affectedKeys().hasOnly(['pendingChangeId', 'lastChangeId', 'updatedAt']);
+        && after.diff(before).affectedKeys().hasOnly(['pendingChangeId', 'lastChangeId', 'lastActivityId', 'updatedAt']);
       let cancelled = change.data.status == 'approved'
         && change.data.kind == 'cancellation'
         && after.status == 'Cancelled'
-        && after.diff(before).affectedKeys().hasOnly(['status', 'pendingChangeId', 'lastChangeId', 'updatedAt'])
+        && after.diff(before).affectedKeys().hasOnly(['status', 'pendingChangeId', 'lastChangeId', 'lastActivityId', 'updatedAt'])
         && (('serviceId' in before) || !existsAfter(slotPath(before.branchId, before.dateKey, before.slotKey)))
         && reservationReleased(before);
-      return (profile.data.role == 'admin'
-          || (profile.data.role == 'staff'
-            && profile.data.active == true
-            && profile.data.provisioningStatus == 'complete'
-            && profile.data.branchId == before.branchId
-            && branch.data.active == true))
+      return profile.data.role == 'staff'
+        && profile.data.active == true
+        && profile.data.provisioningStatus == 'complete'
+        && profile.data.branchId == before.branchId
+        && branch.data.active == true
         && decisionReady
         && (rejected || cancelled
-          || validStaffRescheduleDecision(reference, before, after, change, targetLedger, branch));
+          || validStaffRescheduleDecision(reference, before, after, change, targetLedger, branch))
+        && after.lastActivityId is string
+        && validOperationalActivityShape(after.lastActivityId,
+          change.data.status == 'approved' ? 'appointment.changeApproved' : 'appointment.changeRejected',
+          reference, after.branchId, after.branchName, 'staff');
     }
 
     function validStaffRescheduleDecision(reference, before, after, change, targetLedger, branch) {
@@ -1230,7 +1560,7 @@ service cloud.firestore {
         && after.status == 'Upcoming'
         && after.diff(before).affectedKeys().hasOnly(['dateKey', 'slot', 'startTime', 'startHour', 'appointmentDate',
           'appointmentAt', 'slotKey', 'doctorId', 'doctorName', 'doctorPreference', 'preferredDoctorId',
-          'reservationIntervalKeys', 'pendingChangeId', 'lastChangeId', 'updatedAt'])
+          'reservationIntervalKeys', 'pendingChangeId', 'lastChangeId', 'lastActivityId', 'updatedAt'])
         && after.branchId == before.branchId
         && after.uid == before.uid
         && after.serviceId == before.serviceId
@@ -1273,8 +1603,7 @@ service cloud.firestore {
       let ledger = getAfter(ledgerPath(resource.data.branchId, resource.data.dateKey));
       return slotId == resource.data.branchId + '_' + resource.data.dateKey + '_' + resource.data.slotKey
         && signedIn()
-        && (profile.data.role == 'admin'
-          || (profile.data.role == 'patient' && after.data.uid == request.auth.uid)
+        && ((profile.data.role == 'patient' && after.data.uid == request.auth.uid)
           || (profile.data.role == 'staff'
             && profile.data.active == true
             && profile.data.provisioningStatus == 'complete'
@@ -1282,7 +1611,9 @@ service cloud.firestore {
             && get(branchPath(resource.data.branchId)).data.active == true))
         && before.data.status in ['Requested', 'Upcoming']
         && after.data.status == 'Cancelled'
-        && after.data.diff(before.data).affectedKeys().hasOnly(['status'])
+        && after.data.diff(before.data).affectedKeys().hasOnly(['status', 'lastActivityId', 'updatedAt'])
+        && after.data.lastActivityId is string
+        && after.data.updatedAt == request.time
         && after.data.reference == resource.data.reference
         && after.data.branchId == resource.data.branchId
         && after.data.dateKey == resource.data.dateKey
@@ -1295,11 +1626,11 @@ service cloud.firestore {
     function validServiceDocument(data) {
       return data.keys().hasAll([
           'name', 'description', 'durationMinutes', 'requirements',
-          'active', 'createdAt', 'updatedAt'
+          'active', 'createdAt', 'updatedAt', 'lastActivityId'
         ])
         && data.keys().hasOnly([
           'name', 'description', 'durationMinutes', 'requirements',
-          'active', 'createdAt', 'updatedAt'
+          'active', 'createdAt', 'updatedAt', 'lastActivityId'
         ])
         && data.name is string
         && data.name.size() > 0
@@ -1313,13 +1644,15 @@ service cloud.firestore {
         && data.requirements.size() <= 1000
         && data.active is bool
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && data.lastActivityId is string
+        && data.lastActivityId.size() > 0;
     }
 
     function validServiceBranchAssignment(serviceId, branchId, data) {
       let serviceAfter = getAfter(servicePath(serviceId));
-      return data.keys().hasAll(['serviceId', 'branchId', 'serviceActive', 'enabled', 'doctorIds', 'updatedAt'])
-        && data.keys().hasOnly(['serviceId', 'branchId', 'serviceActive', 'enabled', 'doctorIds', 'updatedAt'])
+      return data.keys().hasAll(['serviceId', 'branchId', 'serviceActive', 'enabled', 'doctorIds', 'updatedAt', 'lastActivityId'])
+        && data.keys().hasOnly(['serviceId', 'branchId', 'serviceActive', 'enabled', 'doctorIds', 'updatedAt', 'lastActivityId'])
         && data.serviceId == serviceId
         && data.branchId == branchId
         && data.serviceActive is bool
@@ -1330,12 +1663,33 @@ service cloud.firestore {
         && data.doctorIds is list
         && data.updatedAt is timestamp
         && data.updatedAt == request.time
+        // The parent service must also be part of this batch. Its update
+        // rule requires a fresh Admin-authored activity event.
+        && serviceAfter.data.updatedAt == request.time
+        && data.lastActivityId == serviceAfter.data.lastActivityId
         && existsAfter(branchPath(branchId));
+    }
+
+    function validScheduleActivitySource(branchId, schedule) {
+      return schedule.lastActivityId is string
+        && schedule.lastActivityId.size() > 0
+        && validAdminActivityEvent(schedule.lastActivityId, 'schedule.updated', 'schedule', branchId,
+          'Branch schedule', branchId, getAfter(branchPath(branchId)).data.name);
+    }
+
+    function scheduleLegacyClosureIndexOnly(before, after) {
+      return after.diff(before).affectedKeys().hasOnly(['legacyClosedDateKeys'])
+        && after.open == before.open
+        && after.close == before.close
+        && after.duration == before.duration
+        && after.operatingDays == before.operatingDays
+        && after.blockedSlots == before.blockedSlots
+        && after.closedDates == before.closedDates;
     }
 
     function validLedgerDocument(branchId, dateKey, data) {
       return data.keys().hasAll(['branchId', 'dateKey', 'schemaVersion', 'reservations', 'blockedIntervals', 'isClosed', 'closedReason', 'lastMutation'])
-        && data.keys().hasOnly(['branchId', 'dateKey', 'schemaVersion', 'reservations', 'blockedIntervals', 'isClosed', 'closedReason', 'lastMutation'])
+        && data.keys().hasOnly(['branchId', 'dateKey', 'schemaVersion', 'reservations', 'blockedIntervals', 'isClosed', 'closedReason', 'lastMutation', 'lastActivityId'])
         && data.branchId == branchId
         && data.dateKey == dateKey
         && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -1344,7 +1698,8 @@ service cloud.firestore {
         && data.blockedIntervals is map
         && data.isClosed is bool
         && (data.closedReason == null || (data.closedReason is string && data.closedReason.size() <= 160))
-        && (data.lastMutation == null || data.lastMutation is map);
+        && (data.lastMutation == null || data.lastMutation is map)
+        && (!('lastActivityId' in data) || (data.lastActivityId is string && data.lastActivityId.size() > 0));
     }
 
     function isScheduleManager(branchId) {
@@ -1367,12 +1722,18 @@ service cloud.firestore {
         && after.dateKey == before.dateKey
         && after.schemaVersion == 2
         && (!('schemaVersion' in before) || before.schemaVersion in [1, 2])
-        && after.keys().hasOnly(['branchId', 'dateKey', 'schemaVersion', 'reservations', 'blockedIntervals', 'isClosed', 'closedReason', 'lastMutation'])
+        && after.keys().hasOnly(['branchId', 'dateKey', 'schemaVersion', 'reservations', 'blockedIntervals', 'isClosed', 'closedReason', 'lastMutation', 'lastActivityId'])
         && after.blockedIntervals is map
         && after.isClosed is bool
         && (after.closedReason == null || (after.closedReason is string && after.closedReason.size() <= 160))
         && after.lastMutation == null
-        && (after.isClosed == (after.closedReason != null));
+        && (after.isClosed == (after.closedReason != null))
+        && (isAdmin()
+          ? ((!('lastActivityId' in before) && !('lastActivityId' in after))
+            || ('lastActivityId' in before && after.lastActivityId == before.lastActivityId))
+          : (isActiveStaff() && after.lastActivityId is string
+            && (!('lastActivityId' in before) || after.lastActivityId != before.lastActivityId)
+            && validStaffScheduleActivitySource(branchId, dateKey, after.lastActivityId)));
     }
 
     function validLedgerExceptionCreate(branchId, dateKey) {
@@ -1380,7 +1741,16 @@ service cloud.firestore {
       return isScheduleManager(branchId)
         && validLedgerDocument(branchId, dateKey, data)
         && data.reservations.size() == 0
-        && data.lastMutation == null;
+        && data.lastMutation == null
+        && (isAdmin()
+          ? !('lastActivityId' in data)
+          : (isActiveStaff()
+            && ((!('lastActivityId' in data)
+                && data.blockedIntervals.size() == 0
+                && data.isClosed == false
+                && data.closedReason == null)
+              || ('lastActivityId' in data
+                && validStaffScheduleActivitySource(branchId, dateKey, data.lastActivityId)))));
     }
 
     function validLedgerUpdate(branchId, dateKey) {
@@ -1415,11 +1785,10 @@ service cloud.firestore {
     function validStaffRescheduleLedgerState(branchId, after, oldAppointment, nextAppointment, change, changeId, reference) {
       let profile = get(userPath(request.auth.uid));
       let keys = nextAppointment.data.reservationIntervalKeys;
-      let authorized = profile.data.role == 'admin'
-        || (profile.data.role == 'staff'
+      let authorized = profile.data.role == 'staff'
           && profile.data.active == true
           && profile.data.provisioningStatus == 'complete'
-          && profile.data.branchId == branchId);
+          && profile.data.branchId == branchId;
       return authorized
         && oldAppointment.data.status == 'Upcoming'
         && oldAppointment.data.branchId == branchId
@@ -1572,11 +1941,10 @@ service cloud.firestore {
         && mutation.changeId is string
         && keys.size() in [1, 2]
         && mutation.keys == keys
-        && (profile.data.role == 'admin'
-          || (profile.data.role == 'staff'
+        && (profile.data.role == 'staff'
             && profile.data.active == true
             && profile.data.provisioningStatus == 'complete'
-            && profile.data.branchId == branchId))
+            && profile.data.branchId == branchId)
         && validLedgerDocument(branchId, dateKey, after)
         && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
         && after.blockedIntervals == before.blockedIntervals
@@ -1613,12 +1981,11 @@ service cloud.firestore {
       return mutation.kind == 'staffChangeRelease'
         && mutation.reference is string
         && mutation.changeId is string
-        && (profile.data.role == 'admin'
-          || (profile.data.role == 'staff'
+        && (profile.data.role == 'staff'
             && profile.data.active == true
             && profile.data.provisioningStatus == 'complete'
             && profile.data.branchId == branchId
-            && branch.data.active == true))
+            && branch.data.active == true)
         && validLedgerDocument(branchId, dateKey, after)
         && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
         && after.blockedIntervals == before.blockedIntervals
@@ -1708,7 +2075,7 @@ service cloud.firestore {
       // pending Staff profiles. Rules cannot verify Auth existence/state, so the
       // operator workflow coordinates Auth provisioning separately.
       allow create: if (signedIn() && validUserCreate(uid)) || validStaffProfileCreate(uid);
-      allow update: if validStaffProfileUpdate()
+      allow update: if validStaffProfileUpdate(uid)
         || (isPatient()
           && request.auth.uid == uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone'])
@@ -1719,26 +2086,18 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    function validAppointmentAdminUpdate(reference, profile) {
-      return (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-          && ((resource.data.status == 'Requested'
-              && request.resource.data.status in ['Upcoming', 'Cancelled'])
-            || (resource.data.status == 'Upcoming'
-              && request.resource.data.status in ['Completed', 'Cancelled']))
-          && (request.resource.data.status != 'Cancelled'
-            || (!existsAfter(slotPath(resource.data.branchId, resource.data.dateKey, resource.data.slotKey))
-              && reservationReleased(resource.data))))
-        || validAppointmentChangeDecision(reference, profile);
-    }
-
     function validAppointmentPatientUpdate(reference, profile) {
       let before = resource.data;
       let after = request.resource.data;
       return before.uid == request.auth.uid
         && (('serviceId' in before && before.serviceId is string)
           ? ((before.status in ['Requested', 'Upcoming']
-              && after.diff(before).affectedKeys().hasOnly(['status'])
+              && after.diff(before).affectedKeys().hasOnly(['status', 'lastActivityId', 'updatedAt'])
               && after.status == 'Cancelled'
+              && after.lastActivityId is string
+              && after.updatedAt == request.time
+              && validOperationalActivityShape(after.lastActivityId, 'appointment.cancelled', reference,
+                before.branchId, before.branchName, 'patient')
               && !existsAfter(slotPath(before.branchId, before.dateKey, before.slotKey))
               && reservationReleased(before))
             || validPatientDirectDoctorReschedule(reference, profile)
@@ -1747,8 +2106,12 @@ service cloud.firestore {
               && after.pendingChangeId is string
               && validPatientPendingChangeParentUpdate(reference)))
           : (before.status in ['Requested', 'Upcoming']
-            && after.diff(before).affectedKeys().hasOnly(['status'])
+            && after.diff(before).affectedKeys().hasOnly(['status', 'lastActivityId', 'updatedAt'])
             && after.status == 'Cancelled'
+            && after.lastActivityId is string
+            && after.updatedAt == request.time
+            && validOperationalActivityShape(after.lastActivityId, 'appointment.cancelled', reference,
+              before.branchId, before.branchName, 'patient')
             && !existsAfter(slotPath(before.branchId, before.dateKey, before.slotKey))
             && reservationReleased(before)));
     }
@@ -1756,9 +2119,7 @@ service cloud.firestore {
     function validAppointmentUpdate(reference) {
       let profile = get(userPath(request.auth.uid));
       return signedIn()
-        && (profile.data.role == 'admin'
-          ? validAppointmentAdminUpdate(reference, profile)
-          : profile.data.role == 'patient'
+        && (profile.data.role == 'patient'
             ? validAppointmentPatientUpdate(reference, profile)
             : profile.data.role == 'staff'
               ? validStaffAppointmentTransition(reference, profile)
@@ -1807,16 +2168,32 @@ service cloud.firestore {
       // read branch as an authorization fallback.
       allow get: if canReadPublicBranchRecord(branchId);
       allow list: if !hasStaffRole();
-      allow create, update: if isAdmin() && validBranchDocument(request.resource.data);
-      allow delete: if isAdmin();
+      allow create: if isAdmin()
+        && validBranchDocument(request.resource.data)
+        && request.resource.data.lastActivityId is string
+        && validActivityEvent(request.resource.data.lastActivityId, 'branch.created', branchId, request.resource.data.name);
+      allow update: if isAdmin()
+        && validBranchDocument(request.resource.data)
+        && request.resource.data.lastActivityId is string
+        && request.resource.data.lastActivityId != resource.data.lastActivityId
+        && request.resource.data.diff(resource.data).affectedKeys().hasAny(['order', 'name', 'address', 'phone', 'hours', 'active'])
+        && validActivityEvent(request.resource.data.lastActivityId, 'branch.updated', branchId, request.resource.data.name);
+      allow delete: if isAdmin()
+        && validActivityEvent('branch-deleted-' + branchId, 'branch.deleted', branchId, resource.data.name);
     }
 
     match /doctors/{doctorId} {
       allow get: if canReadPublicBranchRecord(resource.data.branchId);
       allow list: if canReadPublicBranchRecord(resource.data.branchId);
-      allow create: if isAdmin() && validDoctorCreate(request.resource.data);
-      allow update: if validAdminDoctorUpdate() || validStaffDoctorAvailabilityUpdate();
-      allow delete: if isAdmin();
+      allow create: if isAdmin()
+        && validDoctorCreate(request.resource.data)
+        && validAdminActivityEvent(request.resource.data.lastActivityId, 'doctor.created', 'doctor', doctorId,
+          request.resource.data.name, request.resource.data.branchId,
+          getAfter(branchPath(request.resource.data.branchId)).data.name);
+      allow update: if validAdminDoctorUpdate(doctorId) || validStaffDoctorAvailabilityUpdate();
+      allow delete: if isAdmin()
+        && validAdminActivityEvent('doctor-deleted-' + doctorId, 'doctor.deleted', 'doctor', doctorId,
+          resource.data.name, resource.data.branchId, get(branchPath(resource.data.branchId)).data.name);
     }
 
     match /schedules/{branchId} {
@@ -1825,11 +2202,18 @@ service cloud.firestore {
       allow create: if isAdmin()
         && validSchedule(request.resource.data)
         && 'operatingDays' in request.resource.data
-        && existsAfter(/databases/$(database)/documents/branches/$(branchId));
+        && existsAfter(branchPath(branchId))
+        && validScheduleActivitySource(branchId, request.resource.data);
       allow update: if (isAdmin()
           && validSchedule(request.resource.data)
           && 'operatingDays' in request.resource.data
-          && existsAfter(/databases/$(database)/documents/branches/$(branchId)))
+          && existsAfter(branchPath(branchId))
+          && (scheduleLegacyClosureIndexOnly(resource.data, request.resource.data)
+            || (('lastActivityId' in request.resource.data)
+              && request.resource.data.lastActivityId is string
+              && (!('lastActivityId' in resource.data)
+                || request.resource.data.lastActivityId != resource.data.lastActivityId)
+              && validScheduleActivitySource(branchId, request.resource.data))))
         || validStaffLegacyClosureReopen(branchId);
       allow delete: if isAdmin();
     }
@@ -1842,11 +2226,22 @@ service cloud.firestore {
       allow create: if isAdmin()
         && validServiceDocument(request.resource.data)
         && request.resource.data.createdAt == request.time
-        && request.resource.data.updatedAt == request.time;
+        && request.resource.data.updatedAt == request.time
+        && validAdminActivityEvent(request.resource.data.lastActivityId, 'service.created', 'service', serviceId,
+          request.resource.data.name, null, null);
       allow update: if isAdmin()
         && validServiceDocument(request.resource.data)
         && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedAt == request.time;
+        && request.resource.data.updatedAt == request.time
+        && (!('lastActivityId' in resource.data)
+          || request.resource.data.lastActivityId != resource.data.lastActivityId)
+        && (validAdminActivityEvent(request.resource.data.lastActivityId,
+              request.resource.data.active != resource.data.active
+                ? (request.resource.data.active ? 'service.activated' : 'service.deactivated')
+                : 'service.updated', 'service', serviceId, request.resource.data.name, null, null)
+          || (request.resource.data.active == resource.data.active
+            && validAdminActivityEvent(request.resource.data.lastActivityId, 'service.branchAssignments.updated',
+              'service', serviceId, request.resource.data.name, null, null)));
       allow delete: if false;
 
       match /branches/{branchId} {
@@ -1871,10 +2266,8 @@ service cloud.firestore {
             && resource.data.branchId == staffBranchId()
             && resource.data.enabled == true
             && get(servicePath(serviceId)).data.active == true);
-        allow create: if isAdmin()
-          && validServiceBranchAssignment(serviceId, branchId, request.resource.data);
-        allow update: if (isAdmin()
-            && validServiceBranchAssignment(serviceId, branchId, request.resource.data))
+        allow create: if validServiceBranchAssignment(serviceId, branchId, request.resource.data);
+        allow update: if validServiceBranchAssignment(serviceId, branchId, request.resource.data)
           || (staffOwnsBranch(branchId)
             && resource.data.branchId == branchId
             && get(servicePath(serviceId)).data.active == true
@@ -1905,10 +2298,8 @@ service cloud.firestore {
           || (isActiveStaff()
             && resource.data.branchId == staffBranchId()
             && get(servicePath(serviceId)).data.active == true);
-        allow create: if isAdmin()
-          && validServiceBranchAssignment(serviceId, branchId, request.resource.data);
-        allow update: if (isAdmin()
-            && validServiceBranchAssignment(serviceId, branchId, request.resource.data))
+        allow create: if validServiceBranchAssignment(serviceId, branchId, request.resource.data);
+        allow update: if validServiceBranchAssignment(serviceId, branchId, request.resource.data)
           || (staffOwnsBranch(branchId)
             && resource.data.branchId == branchId
             && get(servicePath(serviceId)).data.active == true
@@ -1930,6 +2321,26 @@ service cloud.firestore {
         || (isActiveStaff()
           && resource.data.branchId == staffBranchId()
           && resource.data.serviceActive == true);
+    }
+
+    // Activity records are private to Admin and immutable to browser clients.
+    // No client role can author logs until writes are tied to the source action.
+    match /activityLogs/{activityId} {
+      allow get, list: if isAdmin();
+      allow create: if request.resource.data.targetType == 'branch'
+          ? (validBranchActivityCreate(activityId) || validBranchActivityDeleteCreate(activityId))
+          : request.resource.data.targetType == 'staff'
+            ? validStaffActivityCreate(activityId)
+            : request.resource.data.targetType == 'doctor'
+              ? (validDoctorActivityCreate(activityId) || validDoctorDeleteActivityCreate(activityId))
+              : request.resource.data.targetType == 'service'
+                ? validServiceActivityCreate(activityId)
+                : request.resource.data.targetType == 'schedule'
+                  ? (validScheduleActivityCreate(activityId) || validStaffScheduleActivityCreate(activityId))
+                  : request.resource.data.targetType == 'appointment'
+                    ? validAppointmentActivityCreate(activityId)
+                  : false;
+      allow update, delete: if false;
     }
 
     // Any collection not explicitly listed above remains inaccessible.

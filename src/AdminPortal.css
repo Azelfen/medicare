@@ -32,9 +32,9 @@
   min-height: 34px;
   padding: 0 11px;
   color: #fff;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
-  letter-spacing: -.3px;
+  letter-spacing: -.25px;
 }
 
 .admin-brand-mark,
@@ -42,9 +42,11 @@
   display: grid;
   flex: 0 0 auto;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 27px;
+  height: 27px;
+  border-radius: 7px;
   color: #fff;
+  background: var(--admin-blue);
 }
 
 .admin-portal-label {
@@ -132,8 +134,7 @@
   background: #fff;
 }
 
-.admin-topbar-brand { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; color: var(--admin-blue); font-size: 18px; font-weight: 700; }
-.admin-topbar-mark { color: var(--admin-blue); }
+.admin-topbar-brand { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; color: var(--admin-ink); font-size: 17px; font-weight: 700; letter-spacing: -.25px; }
 .admin-topbar-page-title { display: grid; gap: 1px; min-width: 0; }
 .admin-topbar-page-title strong { color: var(--admin-ink); font-size: 18px; line-height: 1.2; }
 .admin-topbar-page-title span { color: var(--admin-muted); font-size: 11px; }
@@ -237,3 +238,11 @@
 @media (prefers-reduced-motion: reduce) {
   .admin-shell *, .admin-shell *::before, .admin-shell *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+.admin-recent-activity { display:grid; gap:12px; margin:0; padding:12px 0 0; list-style:none; }
+.admin-recent-activity li { display:grid; grid-template-columns:30px minmax(0,1fr); align-items:start; gap:9px; }
+.admin-recent-activity-icon { display:grid; width:28px; height:28px; place-items:center; border-radius:8px; color:var(--admin-blue); background:#edf6fc; }
+.admin-recent-activity li>div { display:grid; gap:3px; min-width:0; }
+.admin-recent-activity li strong { color:var(--admin-ink); font-size:11px; }
+.admin-recent-activity li span:not(.admin-recent-activity-icon) { color:var(--admin-ink); font-size:10px; line-height:1.35; overflow-wrap:anywhere; }
+.admin-recent-activity li small { color:var(--admin-muted); font-size:9px; }

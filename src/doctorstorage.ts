@@ -1,5 +1,7 @@
-import {addDoc, collection, deleteDoc, doc, FieldPath, getDoc, getDocs, orderBy, query, updateDoc, where} from 'firebase/firestore';
+import {collection, doc, FieldPath, getDoc, getDocs, orderBy, query, updateDoc, where, writeBatch} from 'firebase/firestore';
 import { db } from './firebase';
+import { auth } from './firebase';
+import { prepareAdminActivity } from './ActivityRecording';
 import { emptyWeeklyAvailability, hasConfiguredWeeklyAvailability, isValidOperatingWindow, isValidWeeklyAvailability, isWithinWeeklyAvailability } from './ManilaTime';
 import type { ClinicWeekday, WeeklyAvailability } from './ManilaTime';
 
@@ -79,11 +81,34 @@ export async function fetchDoctorsForBranch(branchId: string): Promise<Doctor[]>
 }
 
 export async function addDoctor(input: doctorinput) {
-    await addDoc(collection(db, 'doctors'), input);
+    const reference = doc(collection(db, 'doctors'));
+    const activity = await prepareAdminActivity({
+        action: 'doctor.created', targetType: 'doctor', targetId: reference.id,
+        targetName: input.name, branchId: input.branchId
+    });
+    const batch = writeBatch(db);
+    batch.set(reference, { ...input, lastActivityId: activity.activityId });
+    batch.set(activity.activityRef, activity.record);
+    await batch.commit();
 }
 
 export async function updateDoctor(id: string, changes: Partial<doctorinput>){
-    await updateDoc(doc(db, 'doctors', id), changes);
+    const reference = doc(db, 'doctors', id);
+    const snapshot = await getDoc(reference);
+    if (!snapshot.exists()) throw new Error('Doctor not found. Refresh the directory and try again.');
+    const before = doctorFromData(snapshot.id, snapshot.data());
+    const branchId = changes.branchId ?? before.branchId;
+    const name = changes.name ?? before.name;
+    const action = changes.active !== undefined && changes.active !== before.active
+        ? changes.active ? 'doctor.activated' : 'doctor.deactivated'
+        : branchId !== before.branchId ? 'doctor.branchTransferred' : 'doctor.updated';
+    const activity = await prepareAdminActivity({
+        action, targetType: 'doctor', targetId: id, targetName: name, branchId
+    });
+    const batch = writeBatch(db);
+    batch.update(reference, { ...changes, lastActivityId: activity.activityId });
+    batch.set(activity.activityRef, activity.record);
+    await batch.commit();
 }
 
 /** Writes only the structured availability field; Rules remain the authorization boundary. */
@@ -94,16 +119,17 @@ export async function updateDoctorAvailability(id: string, availabilityWindows: 
     const reference = doc(db, 'doctors', id);
     const snapshot = await getDoc(reference);
     if (!snapshot.exists()) throw new Error('Doctor not found.');
+    const branchId = snapshot.data().branchId;
     let current = normalizeDoctorAvailability(snapshot.data().availabilityWindows);
     if (!('availabilityWindows' in snapshot.data())) {
-        await updateDoc(reference, { availabilityWindows: emptyWeeklyAvailability() });
+        await updateDoctor(id, { availabilityWindows: emptyWeeklyAvailability() });
         current = emptyWeeklyAvailability();
     }
     let savedDays = 0;
     try {
         for (const weekday of weekdays) {
             if (JSON.stringify(current[weekday]) === JSON.stringify(availabilityWindows[weekday])) continue;
-            await updateDoc(reference, new FieldPath('availabilityWindows', weekday), availabilityWindows[weekday]);
+            await updateDoctorWeekdayAvailability(id, branchId, weekday, availabilityWindows[weekday]);
             current = { ...current, [weekday]: availabilityWindows[weekday] };
             savedDays += 1;
         }
@@ -127,9 +153,35 @@ export async function updateDoctorWeekdayAvailability(
     if (!current.exists() || current.data().branchId !== branchId) throw new Error('Doctor not found in your assigned branch.');
     const next = { ...normalizeDoctorAvailability(current.data().availabilityWindows), [weekday]: window };
     if (!isValidWeeklyAvailability(next)) throw new Error('Enter a valid availability window or leave this weekday unavailable.');
+    const actorUid = auth.currentUser?.uid;
+    if (!actorUid) throw new Error('Sign in before changing doctor availability.');
+    const actorProfile = await getDoc(doc(db, 'users', actorUid));
+    if (actorProfile.data()?.role === 'admin') {
+        const activity = await prepareAdminActivity({
+            action: 'doctor.updated', targetType: 'doctor', targetId: id,
+            targetName: current.data().name, branchId
+        });
+        const batch = writeBatch(db);
+        batch.update(current.ref, new FieldPath('availabilityWindows', weekday), window, 'lastActivityId', activity.activityId);
+        batch.set(activity.activityRef, activity.record);
+        await batch.commit();
+        return;
+    }
+    if (actorProfile.data()?.role !== 'staff') throw new Error('Only authorized Staff or Admin users can change doctor availability.');
     await updateDoc(current.ref, new FieldPath('availabilityWindows', weekday), window);
 }
 
 export async function deleteDoctor (id: string) {
-    await deleteDoc (doc(db, 'doctors', id));
+    const reference = doc(db, 'doctors', id);
+    const snapshot = await getDoc(reference);
+    if (!snapshot.exists()) throw new Error('Doctor not found.');
+    const doctor = doctorFromData(snapshot.id, snapshot.data());
+    const activity = await prepareAdminActivity({
+        action: 'doctor.deleted', targetType: 'doctor', targetId: id,
+        targetName: doctor.name, branchId: doctor.branchId
+    });
+    const batch = writeBatch(db);
+    batch.delete(reference);
+    batch.set(doc(db, 'activityLogs', `doctor-deleted-${id}`), activity.record);
+    await batch.commit();
 }

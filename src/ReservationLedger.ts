@@ -17,6 +17,8 @@ export interface ReservationLedger {
   closedReason: string | null;
   /** Security Rules use this operation marker to link ledger deltas to atomic appointment writes. */
   lastMutation: LedgerMutation | null;
+  /** Links Staff-managed date exceptions to their immutable activity record. */
+  lastActivityId?: string;
 }
 
 export interface LedgerMutation {

@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { addDoc, collection, doc, getDoc, getDocs, orderBy, query, updateDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
 import { db } from './firebase';
+import { commitBranchActivity } from './ActivityRecording';
 import type { Branch } from './BranchesData';
 import { useAuth } from './AuthContext';
 
@@ -44,12 +45,13 @@ async function fetchBranchRecord(branchId: string): Promise<BranchRecord | null>
 }
 
 export async function createBranchRecord(input: BranchRecordInput): Promise<string> {
-  const reference = await addDoc(collection(db, 'branches'), input);
+  const reference = doc(collection(db, 'branches'));
+  await commitBranchActivity('branch.created', reference.id, input);
   return reference.id;
 }
 
 export async function updateBranchRecord(id: string, input: BranchRecordInput): Promise<void> {
-  await updateDoc(doc(db, 'branches', id), input);
+  await commitBranchActivity('branch.updated', id, input);
 }
 
 interface BranchContextValue {

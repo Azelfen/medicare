@@ -25,6 +25,7 @@ import { AdminAppointmentManagement } from './AdminAppointmentManagement';
 import { AdminServiceManagement } from './AdminServiceManagement';
 import { AdminReports } from './AdminReports';
 import { AdminStaffManagement } from './AdminStaffManagement';
+import { AdminActivityLogs } from './AdminActivityLogs';
 import './AdminPortal.css';
 
 const sections = [
@@ -39,6 +40,19 @@ const sections = [
   { label: 'Reports', icon: ChartNoAxesCombined },
   { label: 'Activity Logs', icon: Activity }
 ];
+
+const sectionSubtitle: Record<string, string> = {
+  Dashboard: 'System-wide overview across all clinic branches',
+  Branches: 'Manage clinic locations and their details',
+  'Staff Management': 'Manage staff profiles and branch assignments',
+  'Doctor Management': 'Manage doctors and their clinic availability',
+  Services: 'Manage clinic services and branch availability',
+  Appointments: 'View appointments across all clinic branches',
+  Schedules: 'Manage branch operating hours and closures',
+  Patients: 'Review registered patient information',
+  Reports: 'Review appointment activity and trends',
+  'Activity Logs': 'Review recent system activity across branches'
+};
 
 export function AdminPortal() {
   const { user, logout } = useAuth();
@@ -97,7 +111,7 @@ export function AdminPortal() {
         </div>
         <div className="admin-topbar-page-title">
           <strong>{activeSection === 'Dashboard' ? 'System Dashboard' : activeSection}</strong>
-          <span>{activeSection === 'Dashboard' ? 'System-wide overview across all clinic branches' : 'MediCare Clinic administration'}</span>
+          <span>{sectionSubtitle[activeSection] ?? 'MediCare Clinic administration'}</span>
         </div>
         <div className="admin-topbar-actions">
           <div className="admin-action-wrap">
@@ -141,6 +155,7 @@ export function AdminPortal() {
           : activeSection === 'Appointments' ? <AdminAppointmentManagement />
           : activeSection === 'Services' ? <AdminServiceManagement />
           : activeSection === 'Reports' ? <AdminReports />
+          : activeSection === 'Activity Logs' ? <AdminActivityLogs />
           : <section className="admin-module-pending" aria-live="polite">
               <p className="admin-eyebrow">ADMIN PORTAL</p>
               <h1>{activeSection}</h1>

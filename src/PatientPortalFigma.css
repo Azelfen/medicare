@@ -26,6 +26,40 @@
 .patient-booking-branch small{display:block;margin-top:12px;color:#07866e;font-size:12px;font-weight:700}
 .patient-booking-branch.selected{border-color:#147bb8;background:#f6fbfe}
 .patient-booking-branch .patient-button{min-width:150px;margin-top:0}
+
+/* Stage 8 portal shell alignment: shared MediCare wordmark and account footer. */
+.patient-shell-brand{gap:10px;padding:0 26px;color:#fff;font-size:17px;letter-spacing:-.25px}
+.patient-shell-brand .patient-brand-mark,.patient-shell-header-mark{display:grid;flex:0 0 auto;place-items:center;width:27px;height:27px;margin:0;border-radius:7px;color:#fff;background:#1476b8}
+.patient-shell-brand .patient-brand-mark svg,.patient-shell-header-mark svg{color:#fff}
+.patient-shell-brand .patient-brand-name{margin:0;color:#fff;font-size:17px;font-weight:700}
+.patient-shell-header{min-height:78px;height:auto;padding:0 35px;justify-content:flex-start;gap:26px}
+.patient-shell-header .patient-shell-header-brand{display:flex;flex:0 0 auto;align-items:center;gap:10px;color:#1d3448;font-size:17px;font-weight:700;letter-spacing:-.25px;white-space:nowrap}
+.patient-shell-header .patient-shell-header-name{color:#1d3448;font-size:17px;font-weight:700}
+.patient-shell-header .patient-shell-header-title{display:grid;min-width:0;gap:2px}
+.patient-shell-header .patient-shell-header-title strong{color:#1d3448;font-size:18px;line-height:1.2}
+.patient-shell-header .patient-shell-header-title span{color:#718397;font-size:11px}
+.patient-shell-header .patient-shell-utilities{margin-left:auto;color:#718397;font-size:12px;white-space:nowrap}
+.patient-shell-header .patient-shell-utilities span{padding:0 4px;color:#b7c3ce;font-size:11px}
+.patient-shell-account{display:grid;gap:11px;flex:none;margin:auto 4px 0;padding:17px 7px 0;border-top:1px solid rgba(214,226,236,.16);color:#b7c7d5}
+.patient-shell-identity{display:flex;min-width:0;align-items:center;gap:10px}
+.patient-shell-avatar{display:grid;width:32px;height:32px;flex:0 0 auto;place-items:center;border-radius:50%;color:#fff;background:#2876a8;font-size:13px;font-weight:700}
+.patient-shell-identity .patient-shell-account-copy{display:grid;min-width:0;flex:1;gap:2px}
+.patient-shell-account-copy strong,.patient-shell-account-copy span{overflow:hidden;color:#fff;font-size:11px;text-overflow:ellipsis;white-space:nowrap}
+.patient-shell-account-copy span{color:#afc2d3;font-size:10px}
+.patient-shell-logout-icon{display:grid;width:30px;height:30px;flex:0 0 auto;place-items:center;border-radius:5px;color:#afc2d3}
+.patient-shell-logout-icon:hover{color:#fff;background:rgba(255,255,255,.1)}
+.patient-shell-signed-in{padding:0 8px;color:#b7c7d5;font-size:11px}
+.patient-shell-signed-in span{padding:0 4px}
+.patient-shell-signed-in button{border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.patient-shell-signed-in button:hover{color:#fff;text-decoration:underline}
+
+@media(max-width:800px){
+  .patient-shell-header{min-height:70px;padding:12px 18px;gap:14px}
+  .patient-shell-header .patient-shell-header-brand{display:none}
+  .patient-shell-header .patient-shell-header-title strong{font-size:16px}
+  .patient-shell-header .patient-shell-utilities{display:none}
+  .patient-shell-account{margin:12px 18px;padding:14px 0 0}
+}
 @media(max-width:620px){.patient-booking-branch{grid-template-columns:1fr}.patient-booking-branch .patient-button{width:100%}}
 .patient-profile-modal-host .profile-overlay{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px;background:rgba(15,23,42,.5)}
 .patient-profile-modal-host .profile-modal{display:grid;gap:12px;width:100%;max-width:440px;max-height:90vh;overflow:auto;padding:24px;border-radius:14px;background:#fff}
