@@ -237,3 +237,18 @@
 .cancel-details p{margin:0;display:grid;grid-template-columns:48px 1fr;gap:8px;font-size:14px;color:#526170}
 .cancel-details strong{color:#172033}
 .cancel-details .cancel-warning{display:block;margin-top:6px;color:#b91c1c;font-weight:600}
+/* Patient dashboard Figma alignment */
+.medicare-dashboard{background:#f3f4f9}
+.medicare-dashboard .dash-main{padding:24px 34px 42px}
+.medicare-dashboard .patient-stat-grid{grid-template-columns:repeat(3,minmax(0,1fr));max-width:800px;gap:18px}
+.medicare-dashboard .patient-stat-grid>*{border-radius:10px;box-shadow:none}
+.medicare-dashboard .dash-upcoming{border-radius:10px;box-shadow:none}
+.medicare-dashboard .dash-columns{gap:20px}
+.medicare-dashboard .dash-table{border-collapse:collapse}
+.medicare-dashboard .dash-table th{background:#eff3f6;color:#71849a}
+.medicare-dashboard .dash-table td,.medicare-dashboard .dash-table th{padding:14px 12px;border-bottom:1px solid #dfe6ec}
+.medicare-dashboard .dash-history-title{margin-top:30px}
+.medicare-dashboard .dash-upcoming-empty{min-height:206px;padding:22px;background:#fff;border:1px solid #dfe6ec;border-radius:10px;text-align:left;display:flex;flex-direction:column;align-items:flex-start;justify-content:center}
+.medicare-dashboard .dash-upcoming-empty h2{margin:0 0 10px;color:#21384d;font-size:18px}
+.medicare-dashboard .dash-upcoming-empty p{color:#71849a}
+@media(max-width:700px){.medicare-dashboard .dash-main{padding:20px 16px}.medicare-dashboard .patient-stat-grid{grid-template-columns:1fr}}

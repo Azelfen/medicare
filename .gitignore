@@ -29,4 +29,5 @@ dist
 .env
 .env.local
 seed/serviceAccountKey.json
+seed/.staff-provisioning/
 *.log

@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:emulator": "powershell -NoProfile -ExecutionPolicy Bypass -File seed/start-emulator-vite.ps1",
+    "presentation:emulator": "powershell -NoProfile -ExecutionPolicy Bypass -File seed/run-emulator-presentation.ps1",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"

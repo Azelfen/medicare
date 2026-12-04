@@ -79,7 +79,7 @@ return <main className="MediCare-site">
       <small>© 2026 MediCare Clinic Organization. All rights reserved.</small>
     </div>
     <div className="footer-right">
-      <p><a href="#top">Home</a><span> • </span><Link to="/branches">Our Branches</Link><span> • </span><a href="#staff">Staff Portal</a></p>
+      <p><a href="#top">Home</a><span> • </span><Link to="/branches">Our Branches</Link><span> • </span><Link to="/admin/login">Staff Portal</Link></p>
       <p>Support Hotline: 0998-214-6731 | medicare.mdc@yahoo.com</p>
     </div>
   </footer>

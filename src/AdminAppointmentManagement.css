@@ -1,0 +1,83 @@
+.admin-appointments { color:var(--admin-ink); }
+.admin-appt-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:18px; margin-bottom:20px; }
+.admin-appt-heading h1 { color:var(--admin-ink); font-size:25px; line-height:1.2; letter-spacing:-.45px; }
+.admin-appt-heading p,.admin-appt-panel-heading p { margin-top:7px; color:var(--admin-muted); font-size:12px; line-height:1.45; }
+.admin-appt-total { display:inline-flex; align-items:center; gap:7px; color:var(--admin-muted); font-size:11px; white-space:nowrap; }
+.admin-appt-panel,.admin-appt-details { min-width:0; margin-bottom:20px; padding:18px 20px 20px; border:1px solid rgba(29,52,72,.045); border-radius:10px; background:#fff; box-shadow:0 2px 8px rgba(29,52,72,.025); }
+.admin-appt-panel-heading,.admin-appt-details-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.admin-appt-panel-heading h2,.admin-appt-details-heading h2 { color:var(--admin-ink); font-size:16px; line-height:1.35; }
+.admin-appt-panel-heading p { margin-top:4px; font-size:11px; }
+.admin-appt-result-count { flex:0 0 auto; color:var(--admin-muted); font-size:11px; }
+.admin-appt-filters { display:grid; grid-template-columns:minmax(230px,1.5fr) repeat(4,minmax(120px,1fr)); align-items:end; gap:10px; margin:18px 0 16px; }
+.admin-appt-filters>label:not(.admin-appt-search) { display:grid; gap:5px; min-width:0; color:var(--admin-muted); font-size:10px; font-weight:650; }
+.admin-appt-filters input:not(.admin-appt-search input),.admin-appt-filters select { width:100%; min-width:0; height:40px; padding:0 9px; border:1px solid var(--admin-line); border-radius:6px; color:var(--admin-ink); background:#fff; font:inherit; font-size:11px; }
+.admin-appt-filters input:focus,.admin-appt-filters select:focus { outline:2px solid rgba(20,118,184,.2); border-color:#76acd0; }
+.admin-appt-search { display:flex; align-items:center; gap:8px; min-width:0; height:40px; padding:0 10px; border:1px solid var(--admin-line); border-radius:6px; color:#8394a3; background:#fff; }
+.admin-appt-search:focus-within { border-color:#76acd0; box-shadow:0 0 0 3px rgba(20,118,184,.1); }
+.admin-appt-search input { width:100%; min-width:0; height:100%; padding:0; border:0; outline:0; color:var(--admin-ink); background:transparent; font:inherit; font-size:11px; }
+.admin-appt-search input::placeholder { color:#9aa8b4; }
+.admin-appt-sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
+.admin-appt-filter-hint { margin:-6px 0 12px; color:#a62f2b; font-size:11px; }
+.admin-appt-table-wrap { overflow-x:auto; border:1px solid var(--admin-line); border-radius:7px; }
+.admin-appt-table { width:100%; min-width:900px; border-collapse:collapse; font-size:11px; }
+.admin-appt-table th { height:42px; padding:0 11px; color:var(--admin-muted); background:#f0f5f8; font-size:10px; font-weight:700; letter-spacing:.03em; text-align:left; white-space:nowrap; }
+.admin-appt-table th:first-child,.admin-appt-table td:first-child { padding-left:13px; }
+.admin-appt-table td { padding:10px 11px; border-top:1px solid var(--admin-line); color:var(--admin-ink); vertical-align:middle; }
+.admin-appt-table tbody tr:hover,.admin-appt-table tbody tr.is-selected { background:#fbfdff; }
+.admin-appt-table td>strong,.admin-appt-table td:first-child strong,.admin-appt-table td:nth-child(2) strong { display:block; font-size:11px; font-weight:650; }
+.admin-appt-table td:first-child span,.admin-appt-table td:nth-child(2) span { display:block; margin-top:3px; color:var(--admin-muted); font-size:10px; }
+.admin-appt-reference { white-space:nowrap; }
+.admin-appt-status { display:inline-flex; align-items:center; min-height:23px; padding:0 8px; border-radius:99px; font-size:10px; font-weight:650; white-space:nowrap; }
+.admin-appt-status.is-requested { color:#795d2d; background:#fbf3e3; }
+.admin-appt-status.is-upcoming { color:#14649a; background:#eaf4fb; }
+.admin-appt-status.is-completed { color:#176b52; background:#e8f6f0; }
+.admin-appt-status.is-cancelled { color:#a62f2b; background:#fff0f0; }
+.admin-appt-actions { display:flex; align-items:center; gap:5px; white-space:nowrap; }
+.admin-appt-view,.admin-appt-transition,.admin-appt-cancel,.admin-appt-secondary,.admin-appt-close { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:29px; padding:0 8px; border:1px solid transparent; border-radius:6px; font-size:10px; font-weight:650; transition:background .15s ease,border-color .15s ease,color .15s ease; }
+.admin-appt-view { border-color:#d9e4eb; color:var(--admin-blue); background:#fff; }
+.admin-appt-view:hover { border-color:#b4d3e6; background:#f6fbff; }
+.admin-appt-transition { border-color:var(--admin-blue); color:#fff; background:var(--admin-blue); }
+.admin-appt-transition:hover:not(:disabled) { border-color:#0f679f; background:#0f679f; }
+.admin-appt-cancel { border-color:#f1cccc; color:#a62f2b; background:#fff; }
+.admin-appt-cancel:hover:not(:disabled) { border-color:#e2a9a9; background:#fff5f5; }
+.admin-appt-actions button:disabled { cursor:wait; opacity:.62; }
+.admin-appt-secondary { min-height:34px; padding:0 11px; border-color:var(--admin-line); color:var(--admin-ink); background:#fff; }
+.admin-appt-secondary:hover { border-color:#a9c7dc; color:var(--admin-blue); }
+.admin-appt-close { width:30px; height:30px; padding:0; border-color:transparent; color:#6e8293; background:transparent; }
+.admin-appt-close:hover { border-color:#d7e6f0; color:var(--admin-blue); background:#f1f8fc; }
+.admin-appt-state { display:flex; align-items:center; justify-content:center; gap:9px; min-height:185px; color:var(--admin-muted); font-size:12px; text-align:center; }
+.admin-appt-load-error,.admin-appt-empty { flex-direction:column; }
+.admin-appt-empty svg { color:#8ca2b3; }
+.admin-appt-empty strong { color:var(--admin-ink); font-size:13px; }
+.admin-appt-empty span { max-width:360px; color:var(--admin-muted); font-size:11px; line-height:1.5; }
+.admin-appt-spinner { width:15px; height:15px; border:2px solid #d8e3ea; border-top-color:var(--admin-blue); border-radius:50%; animation:admin-appt-spin .7s linear infinite; }
+@keyframes admin-appt-spin { to { transform:rotate(360deg); } }
+.admin-appt-notice,.admin-appt-error { display:flex; align-items:center; gap:8px; margin:0 0 14px; padding:10px 12px; border-radius:6px; font-size:12px; line-height:1.45; }
+.admin-appt-notice { border:1px solid #cfe9dd; color:#17664f; background:#f0faf5; }
+.admin-appt-error { border:1px solid #f1cccc; color:#a62f2b; background:#fff5f5; }
+.admin-appt-details { padding-bottom:18px; }
+.admin-appt-details-heading { align-items:center; }
+.admin-appt-eyebrow { margin-bottom:5px; color:var(--admin-blue); font-size:9px; font-weight:750; letter-spacing:.09em; }
+.admin-appt-details-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:15px 28px; margin:18px 0; padding:16px 0; border-top:1px solid var(--admin-line); border-bottom:1px solid var(--admin-line); }
+.admin-appt-details-grid>div { display:grid; gap:5px; min-width:0; }
+.admin-appt-details-grid small { color:var(--admin-muted); font-size:10px; }
+.admin-appt-details-grid strong { color:var(--admin-ink); font-size:12px; font-weight:600; line-height:1.5; overflow-wrap:anywhere; }
+.admin-appt-detail-wide { grid-column:1/-1; }
+.admin-appt-detail-actions { display:flex; justify-content:flex-end; }
+.admin-appt-cancel-details { display:grid; gap:8px; }
+.admin-appt-cancel-details p { display:flex; justify-content:space-between; gap:16px; margin:0; color:var(--admin-muted); font-size:11px; }
+.admin-appt-cancel-details strong { color:var(--admin-ink); text-align:right; }
+.admin-appt-cancel-details .admin-appt-cancel-warning { display:block; margin-top:4px; color:#a62f2b; }
+.admin-appointments button:focus-visible { outline:2px solid #7bc5f5; outline-offset:2px; }
+@media(max-width:1120px) { .admin-appt-filters { grid-template-columns:repeat(3,minmax(0,1fr)); } .admin-appt-search { grid-column:1/-1; } }
+@media(max-width:680px) {
+  .admin-appt-heading { align-items:flex-start; flex-direction:column; }
+  .admin-appt-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .admin-appt-search { grid-column:1/-1; }
+  .admin-appt-panel,.admin-appt-details { padding:15px 13px; }
+  .admin-appt-details-grid { grid-template-columns:1fr; gap:13px; }
+  .admin-appt-detail-wide { grid-column:auto; }
+  .admin-appt-detail-actions .admin-appt-actions { flex-wrap:wrap; }
+}
+@media(max-width:460px) { .admin-appt-heading h1 { font-size:22px; } .admin-appt-filters { grid-template-columns:1fr; } .admin-appt-search { grid-column:auto; } }
+@media(prefers-reduced-motion:reduce) { .admin-appt-spinner { animation:none; } .admin-appt-view,.admin-appt-transition,.admin-appt-cancel,.admin-appt-secondary,.admin-appt-close { transition:none; } }

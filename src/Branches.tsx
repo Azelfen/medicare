@@ -50,7 +50,7 @@ return <main className="medicare-branches">
             <li><Phone size={14} aria-hidden="true" /><span>{branch.phone}</span></li>
             <li><Clock3 size={14} aria-hidden="true" /><span>{branch.hours}</span></li>
           </ul>
-          <button className="branch-book-button" onClick={() => navigate('/dashboard')}>Book at This Branch</button>
+          <button className="branch-book-button" onClick={() => navigate('/book', { state: { branch } })}>Book at This Branch</button>
         </article>)}
     </div>
     {filteredBranches.length === 0 && <p className="empty-results">No branches match that search. Try a city or district name.</p>}

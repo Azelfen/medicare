@@ -1,14 +1,20 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { EmailAuthProvider, createUserWithEmailAndPassword, onAuthStateChanged, reauthenticateWithCredential, signInWithEmailAndPassword, signOut, updatePassword, updateProfile, verifyBeforeUpdateEmail, GoogleAuthProvider, sendEmailVerification, signInWithPopup} from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { EmailAuthProvider, createUserWithEmailAndPassword, onAuthStateChanged, reauthenticateWithCredential, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updatePassword, updateProfile, verifyBeforeUpdateEmail, GoogleAuthProvider, sendEmailVerification, signInWithPopup} from 'firebase/auth';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import type { Unsubscribe } from 'firebase/firestore';
 import { auth, db } from './firebase';
 
-interface User {
+export type UserRole = 'patient' | 'admin' | 'staff' | null;
+
+export interface AuthUser {
   name: string;
   email: string;
   phone: string;
+  role: UserRole;
+  branchId: string | null;
+  active: boolean;
 }
 
 interface ProfileChanges {
@@ -25,9 +31,10 @@ interface ProfileResult {
 }
 
 interface AuthValue {
-  user: User | null;
+  user: AuthUser | null;
   register: (name: string, email: string, password: string) => Promise<string | null>;
   login: (email: string, password: string) => Promise<string | null>;
+  requestPasswordReset: (email: string) => Promise<ProfileResult>;
   logout: () => void;
   updateAccount: (changes: ProfileChanges) => Promise<ProfileResult>;
   loginWithGoogle: () => Promise<string | null>;
@@ -47,6 +54,9 @@ function authMessage(error: unknown): string {
         
       case 'auth/user-not-found':
         return 'Incorrect email or password. Please try again, or register if you are new.';
+
+      case 'auth/user-disabled':
+        return 'This account is disabled. Contact a MediCare administrator.';
 
       case 'auth/invalid-email':
         return 'Please enter a valid email address.';
@@ -79,26 +89,98 @@ function authMessage(error: unknown): string {
 const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    return onAuthStateChanged(auth, async firebaseUser => {
+    let authGeneration = 0;
+    let userSubscription: Unsubscribe | null = null;
+    let branchSubscription: Unsubscribe | null = null;
+
+    const unsubscribeAuth = onAuthStateChanged(auth, firebaseUser => {
+      const generation = ++authGeneration;
+      userSubscription?.();
+      branchSubscription?.();
+      userSubscription = null;
+      branchSubscription = null;
+
       if (!firebaseUser || !firebaseUser.emailVerified) {
         setUser(null);
         setReady(true);
         return;
       }
-      let phone = '';
-      try {
-        const snapshot = await getDoc(doc(db, 'users', firebaseUser.uid));
-        phone = (snapshot.data()?.phone as string | undefined) ?? '';
-      } catch {
-        phone = '';
-      }
-      setUser({ name: firebaseUser.displayName ?? '', email: firebaseUser.email ?? '', phone });
-      setReady(true);
+
+      setReady(false);
+      let currentBranchId: string | null = null;
+      userSubscription = onSnapshot(doc(db, 'users', firebaseUser.uid), snapshot => {
+        if (generation !== authGeneration) return;
+        const data = snapshot.exists() ? snapshot.data() : null;
+        const storedRole = data?.role;
+        const role: UserRole = storedRole === 'admin' || storedRole === 'patient' || storedRole === 'staff' ? storedRole : null;
+        const profile: AuthUser = {
+          name: typeof data?.name === 'string' ? data.name : firebaseUser.displayName ?? '',
+          email: firebaseUser.email ?? (typeof data?.email === 'string' ? data.email : ''),
+          phone: typeof data?.phone === 'string' ? data.phone : '',
+          role,
+          branchId: role === 'staff' && typeof data?.branchId === 'string' ? data.branchId : null,
+          active: role === 'patient' || role === 'admin'
+        };
+
+        branchSubscription?.();
+        branchSubscription = null;
+        currentBranchId = null;
+
+        if (!snapshot.exists() || !data || !role) {
+          setUser(profile);
+          setReady(true);
+          return;
+        }
+
+        if (role !== 'staff') {
+          setUser(profile);
+          setReady(true);
+          return;
+        }
+
+        const branchId = profile.branchId;
+        const staffProfileReady = data.active === true
+          && data.provisioningStatus === 'complete'
+          && branchId !== null
+          && branchId.trim().length > 0;
+        setUser({ ...profile, active: false });
+        setReady(true);
+        if (!staffProfileReady || !branchId) return;
+
+        currentBranchId = branchId;
+        branchSubscription = onSnapshot(doc(db, 'branches', branchId), branchSnapshot => {
+          if (generation !== authGeneration || currentBranchId !== branchId) return;
+          setUser({ ...profile, active: branchSnapshot.exists() && branchSnapshot.data().active === true });
+        }, () => {
+          if (generation === authGeneration && currentBranchId === branchId) setUser({ ...profile, active: false });
+        });
+      }, () => {
+        if (generation !== authGeneration) return;
+        branchSubscription?.();
+        branchSubscription = null;
+        currentBranchId = null;
+        setUser({
+          name: firebaseUser.displayName ?? '',
+          email: firebaseUser.email ?? '',
+          phone: '',
+          role: null,
+          branchId: null,
+          active: false
+        });
+        setReady(true);
+      });
     });
+
+    return () => {
+      authGeneration += 1;
+      userSubscription?.();
+      branchSubscription?.();
+      unsubscribeAuth();
+    };
   }, []);
 
   const register = async (name: string, email: string, password: string) => {
@@ -129,7 +211,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return null;
     } catch (error) {
-      return authMessage(error);
+      const message = authMessage(error);
+      if (error instanceof FirebaseError && error.code.startsWith('auth/')) {
+        return `${message} (Firebase Auth code: ${error.code})`;
+      }
+      return message;
+    }
+  };
+
+  const requestPasswordReset = async (email: string): Promise<ProfileResult> => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) return { error: 'Enter your Staff email address first.', notice: '' };
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      return { error: '', notice: 'If a Staff account exists for this email, Firebase will send a password reset link.' };
+    } catch (error) {
+      if (error instanceof FirebaseError && error.code === 'auth/user-not-found') {
+        return { error: '', notice: 'If a Staff account exists for this email, Firebase will send a password reset link.' };
+      }
+      return { error: authMessage(error), notice: '' };
     }
   };
 
@@ -216,7 +316,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await verifyBeforeUpdateEmail(current, email);
         notice = `Profile saved. We sent a verification link to ${email}. Your login email changes after you click it.`;
       }
-      setUser({ name, email: current.email ?? '', phone });
+      setUser(existing => existing ? { ...existing, name, email: current.email ?? '', phone } : existing);
       return { error: '', notice };
     } catch (error) {
       if (error instanceof FirebaseError && (error.code === 'auth/invalid-credential' || error.code === 'auth/wrong-password')) {
@@ -226,7 +326,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  return <AuthContext.Provider value={{ user, register, login, loginWithGoogle, resendVerification, logout, updateAccount, saveContact }}>{ready ? children : null}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, register, login, requestPasswordReset, loginWithGoogle, resendVerification, logout, updateAccount, saveContact }}>{ready ? children : null}</AuthContext.Provider>;
 }
 
 export function useAuth() {

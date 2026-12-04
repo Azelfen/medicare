@@ -1,0 +1,1940 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function appointmentPath(reference) {
+      return /databases/$(database)/documents/appointments/$(reference);
+    }
+
+    function slotPath(branchId, dateKey, slotKey) {
+      return /databases/$(database)/documents/slots/$(branchId + '_' + dateKey + '_' + slotKey);
+    }
+
+    function ledgerPath(branchId, dateKey) {
+      return /databases/$(database)/documents/slots/$(branchId + '__' + dateKey);
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && get(userPath(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isPatient() {
+      return signedIn()
+        && get(userPath(request.auth.uid)).data.role == 'patient';
+    }
+
+    // Role detection is intentionally independent of account activity. An
+    // inactive or incomplete Staff account must not fall through to public
+    // browsing grants below.
+    function hasStaffRole() {
+      return signedIn()
+        && get(userPath(request.auth.uid)).data.role == 'staff';
+    }
+
+    function staffBranchId() {
+      return get(userPath(request.auth.uid)).data.branchId;
+    }
+
+    function isActiveStaff() {
+      let profile = get(userPath(request.auth.uid));
+      let branch = get(branchPath(profile.data.branchId));
+      return signedIn()
+        && profile.data.role == 'staff'
+        && profile.data.active == true
+        && profile.data.provisioningStatus == 'complete'
+        && profile.data.branchId is string
+        && profile.data.branchId.size() > 0
+        && branch.data.active == true;
+    }
+
+    function staffOwnsBranch(branchId) {
+      let profile = get(userPath(request.auth.uid));
+      return profile.data.role == 'staff'
+        && profile.data.active == true
+        && profile.data.provisioningStatus == 'complete'
+        && profile.data.branchId == branchId
+        && get(branchPath(branchId)).data.active == true;
+    }
+
+    function canReadAppointment(branchId, ownerUid) {
+      let profile = get(userPath(request.auth.uid));
+      return profile.data.role == 'admin'
+        || (profile.data.role == 'patient' && ownerUid == request.auth.uid)
+        || (profile.data.role == 'staff'
+          && profile.data.active == true
+          && profile.data.provisioningStatus == 'complete'
+          && profile.data.branchId == branchId
+          && get(branchPath(branchId)).data.active == true);
+    }
+
+    function canReadSlot(branchId) {
+      let profile = get(userPath(request.auth.uid));
+      return profile.data.role in ['admin', 'patient']
+        || (profile.data.role == 'staff'
+          && profile.data.active == true
+          && profile.data.provisioningStatus == 'complete'
+          && profile.data.branchId == branchId
+          && get(branchPath(branchId)).data.active == true);
+    }
+
+    function canReadPublicBranchRecord(branchId) {
+      return !signedIn() || authenticatedReadPublicBranchRecord(branchId);
+    }
+
+    function authenticatedReadPublicBranchRecord(branchId) {
+      let profile = get(userPath(request.auth.uid));
+      return profile.data.role != 'staff'
+        || (profile.data.active == true
+          && profile.data.provisioningStatus == 'complete'
+          && profile.data.branchId == branchId
+          && get(branchPath(branchId)).data.active == true);
+    }
+
+    // A Staff transaction must be able to read an uninitialized ledger before
+    // creating it. Restrict the missing-document case to the exact assigned
+    // branch/date key and regex-safe branch IDs; existing documents are still
+    // authorized by their stored branchId below.
+    function staffOwnsMissingLedgerPath(slotId) {
+      let profile = get(userPath(request.auth.uid));
+      let branchId = profile.data.branchId;
+      return profile.data.role == 'staff'
+        && profile.data.active == true
+        && profile.data.provisioningStatus == 'complete'
+        && get(branchPath(branchId)).data.active == true
+        && branchId.matches('^[A-Za-z0-9_-]+$')
+        && slotId.matches('^' + branchId + '__[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function validUserCreate(uid) {
+      return request.resource.data.keys().hasAll(['name', 'email', 'role', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role', 'createdAt', 'phone'])
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.role == 'patient'
+        && request.resource.data.createdAt == request.time
+        && (!('phone' in request.resource.data)
+          || (request.resource.data.phone is string
+            && request.resource.data.phone.matches('^[0-9]{10,11}$')))
+        && uid == request.auth.uid;
+    }
+
+    function validStaffProfileFields(data) {
+      return data.keys().hasAll([
+          'name', 'email', 'role', 'branchId', 'active', 'provisioningId',
+          'provisioningStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'email', 'phone', 'role', 'branchId', 'active',
+          'provisioningId', 'provisioningStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 120
+        && data.email is string
+        && data.email.size() > 3
+        && data.email.size() <= 254
+        && data.email.matches('^[^@ ]+@[^@ ]+\\.[^@ ]+$')
+        && (!('phone' in data)
+          || (data.phone is string
+            && (data.phone == '' || data.phone.matches('^[0-9]{10,11}$'))))
+        && data.role == 'staff'
+        && data.branchId is string
+        && data.branchId.size() > 0
+        && data.active is bool
+        && data.provisioningId is string
+        && data.provisioningId.matches('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$')
+        && data.provisioningStatus in ['pending', 'auth-created', 'complete', 'failed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validStaffProfileCreate(uid) {
+      let data = request.resource.data;
+      return isAdmin()
+        && !exists(userPath(uid))
+        && validStaffProfileFields(data)
+        && data.active == false
+        && data.provisioningStatus == 'pending'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && validBranch(data.branchId);
+    }
+
+    function validStaffProfileUpdate() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return isAdmin()
+        && before.role == 'staff'
+        && after.role == 'staff'
+        && validStaffProfileFields(after)
+        && after.diff(before).affectedKeys().hasOnly([
+          'name', 'phone', 'branchId', 'active', 'provisioningStatus', 'updatedAt'
+        ])
+        && after.email == before.email
+        && after.provisioningId == before.provisioningId
+        && after.createdAt == before.createdAt
+        && after.updatedAt == request.time
+        && (after.branchId == before.branchId || validBranch(after.branchId))
+        && (!after.active || (after.provisioningStatus == 'complete' && validBranch(after.branchId)));
+    }
+
+    function validBranch(branchId) {
+      let branch = get(/databases/$(database)/documents/branches/$(branchId));
+      return branch.data.active == true;
+    }
+
+    function slotNotManuallyBlocked(branchId, dateKey, slot) {
+      let path = /databases/$(database)/documents/schedules/$(branchId);
+      let schedule = get(path);
+      return !((dateKey + '|' + slot) in schedule.data.blockedSlots)
+        && legacyClosedDateAllowsBooking(schedule.data, dateKey);
+    }
+
+    // Rules cannot iterate the legacy list of {dateKey, reason} maps. The
+    // Admin-only backfill stores those keys in a map while retaining the list.
+    // Until backfilled, any non-empty legacy list fails closed for booking.
+    function legacyClosedDateAllowsBooking(scheduleData, dateKey) {
+      return ('legacyClosedDateKeys' in scheduleData)
+        ? !(dateKey in scheduleData.legacyClosedDateKeys)
+        : scheduleData.closedDates.size() == 0;
+    }
+
+    function validPatientLegacySlotCreate(slotId) {
+      let data = request.resource.data;
+      let appointment = getAfter(appointmentPath(data.reference));
+      return data.keys().hasAll(['branchId', 'dateKey', 'slotKey', 'slot', 'reference'])
+        && data.keys().hasOnly(['branchId', 'dateKey', 'slotKey', 'slot', 'reference'])
+        && slotId == data.branchId + '_' + data.dateKey + '_' + data.slotKey
+        && appointment.data.uid == request.auth.uid
+        && appointment.data.status == 'Requested'
+        && appointment.data.branchId == data.branchId
+        && appointment.data.dateKey == data.dateKey
+        && appointment.data.slotKey == data.slotKey
+        && appointment.data.slot == data.slot
+        && slotNotManuallyBlocked(data.branchId, data.dateKey, data.slot);
+    }
+
+    function ledgerHasAvailableInterval(branchId, dateKey, slotKey, reference) {
+      let ledger = getAfter(ledgerPath(branchId, dateKey));
+      let reservationKey = 'legacy__' + slotKey;
+      return ledger.data.branchId == branchId
+        && ledger.data.dateKey == dateKey
+        && ledger.data.schemaVersion == 2
+        && ledger.data.isClosed == false
+        && !(slotKey in ledger.data.blockedIntervals)
+        && ledger.data.reservations[reservationKey] == reference;
+    }
+
+    function validReschedule(data) {
+      let hasReason = 'rescheduleReason' in data;
+      let hasPrevious = 'rescheduledFrom' in data;
+      return (!hasReason && !hasPrevious)
+        || (hasReason && hasPrevious
+          && data.rescheduleReason is string
+          && data.rescheduleReason.size() > 0
+          && data.rescheduledFrom is string
+          && validPreviousForReschedule(data));
+    }
+
+    function validPreviousForReschedule(data) {
+      let previousAfter = getAfter(appointmentPath(data.rescheduledFrom));
+      return previousAfter.data.uid == request.auth.uid
+        && previousAfter.data.status == 'Cancelled';
+    }
+
+    function validAppointmentCreate(reference) {
+      let data = request.resource.data;
+      let branch = get(/databases/$(database)/documents/branches/$(data.branchId));
+      let schedule = get(schedulePath(data.branchId));
+      let slot = getAfter(slotPath(data.branchId, data.dateKey, data.slotKey));
+      return data.keys().hasAll([
+          'reference', 'uid', 'branchId', 'branchName', 'branchAddress',
+          'branchPhone', 'dateKey', 'slot', 'slotKey', 'fullName', 'email',
+          'phone', 'reason', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'reference', 'uid', 'branchId', 'branchName', 'branchAddress',
+          'branchPhone', 'dateKey', 'slot', 'slotKey', 'fullName', 'email',
+          'phone', 'reason', 'status', 'createdAt', 'rescheduleReason',
+          'rescheduledFrom', 'durationMinutes', 'reservationIntervalKeys'
+        ])
+        && reference == data.reference
+        && data.uid == request.auth.uid
+        && data.branchId is string
+        && data.branchName == branch.data.name
+        && data.branchAddress == branch.data.address
+        && data.branchPhone == branch.data.phone
+        && data.dateKey is string
+        && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.slot is string
+        && data.slotKey is string
+        && data.slotKey.matches('^[0-9]{4}$')
+        && data.fullName is string
+        && data.email is string
+        && data.phone is string
+        && data.phone.matches('^[0-9]{10,11}$')
+        && data.reason is string
+        && data.durationMinutes == 60
+        && data.reservationIntervalKeys is list
+        && data.reservationIntervalKeys.size() == 1
+        && data.reservationIntervalKeys[0] == 'legacy__' + data.slotKey
+        && data.status == 'Requested'
+        && data.createdAt == request.time
+        && branch.data.active == true
+        && validLegacyBranchHours(schedule.data, data)
+        && slot.data.reference == reference
+        && slot.data.branchId == data.branchId
+        && slot.data.dateKey == data.dateKey
+        && slot.data.slotKey == data.slotKey
+        && slot.data.slot == data.slot
+        && ledgerHasAvailableInterval(data.branchId, data.dateKey, data.slotKey, reference)
+        && validReschedule(data);
+    }
+
+    // The Patient Portal's doctor-specific booking model stores a real Manila
+    // appointment instant and reserves one or two doctor/hour keys in a single
+    // branch/date ledger. These helpers are intentionally bounded to two keys.
+    function paddedHour(hour) {
+      return hour < 10 ? '0' + string(hour) : string(hour);
+    }
+
+    function displayTimeForHour(hour) {
+      let hour12 = hour % 12 == 0 ? 12 : hour % 12;
+      return (hour12 < 10 ? '0' : '') + string(hour12) + ':00 ' + (hour >= 12 ? 'PM' : 'AM');
+    }
+
+    function doctorReservationKey(doctorId, hour) {
+      return doctorId + '__' + paddedHour(hour) + '00';
+    }
+
+    function doctorWindowForDay(doctor, weekday) {
+      return doctor.availabilityWindows[weekdayName(weekday)];
+    }
+
+    function validBookingDate(data, schedule, doctor) {
+      let localToday = request.time + duration.value(8, 'h');
+      let localDate = data.appointmentDate + duration.value(8, 'h');
+      let window = doctorWindowForDay(doctor, localDate.dayOfWeek());
+      let endHour = data.startHour + (data.durationMinutes <= 60 ? 1 : 2);
+      return data.appointmentDate is timestamp
+        && data.appointmentAt is timestamp
+        && validCalendarDateKey(data.dateKey)
+        && timestamp.date(int(data.dateKey[0:4]), int(data.dateKey[5:7]), int(data.dateKey[8:10])) == localDate.date()
+        && schedule.operatingDays is list
+        && schedule.operatingDays.hasAny([weekdayName(localDate.dayOfWeek())])
+        && data.appointmentDate.hours() == 16
+        && data.appointmentDate.minutes() == 0
+        && data.appointmentDate.seconds() == 0
+        && (data.appointmentAt + duration.value(8, 'h')).date()
+          == (data.appointmentDate + duration.value(8, 'h')).date()
+        && data.appointmentAt.hours() == ((data.startHour + 16) % 24)
+        && window.start <= data.startTime
+        && window.end >= paddedHour(endHour) + ':00'
+        && data.appointmentAt.minutes() == 0
+        && data.appointmentAt.seconds() == 0
+        && localDate.date() > localToday.date()
+        && localDate.date() <= (localToday.date() + duration.value(60, 'd'));
+    }
+
+    function validBranchHours(schedule, data) {
+      let endHour = data.startHour + (data.durationMinutes <= 60 ? 1 : 2);
+      return schedule.open is string
+        && schedule.close is string
+        && schedule.open.matches('^[0-2][0-9]:[0-5][0-9]$')
+        && schedule.close.matches('^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$')
+        && schedule.open < schedule.close
+        && data.startTime >= schedule.open
+        && schedule.close >= paddedHour(endHour) + ':00';
+    }
+
+    function validLegacyBranchHours(schedule, data) {
+      let startHour = int(data.slotKey[0:2]);
+      let startTime = paddedHour(startHour) + ':00';
+      return data.slotKey.matches('^(0[0-9]|1[0-9]|2[0-3])00$')
+        && validCalendarDateKey(data.dateKey)
+        && schedule.open is string
+        && schedule.close is string
+        && schedule.open.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && schedule.close.matches('^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$')
+        && schedule.open <= startTime
+        && schedule.close >= paddedHour(startHour + 1) + ':00'
+        && branchOperatingDayAllowed(schedule, data.dateKey);
+    }
+
+    function validCalendarDateKey(dateKey) {
+      return dateKey is string
+        && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && int(dateKey[5:7]) >= 1 && int(dateKey[5:7]) <= 12
+        && int(dateKey[8:10]) >= 1 && int(dateKey[8:10]) <= 31
+        && timestamp.date(int(dateKey[0:4]), int(dateKey[5:7]), int(dateKey[8:10])).day() == int(dateKey[8:10]);
+    }
+
+    function weekdayName(dayOfWeek) {
+      return ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'][dayOfWeek - 1];
+    }
+
+    function branchOperatingDayAllowed(schedule, dateKey) {
+      // Callers validate the calendar date before checking its weekday.
+      return schedule.operatingDays is list
+        && schedule.operatingDays.hasAny([
+          weekdayName(timestamp.date(int(dateKey[0:4]), int(dateKey[5:7]), int(dateKey[8:10])).dayOfWeek())
+        ]);
+    }
+
+    function validNoLegacyBlock(schedule, dateKey, hourNumber) {
+      let label = (hourNumber % 12 == 0 ? '12' : hourNumber % 12 < 10 ? '0' + string(hourNumber % 12) : string(hourNumber % 12))
+        + ':00 ' + (hourNumber >= 12 ? 'PM' : 'AM');
+      return !((dateKey + '|' + label) in schedule.blockedSlots);
+    }
+
+    function validDoctorReservationKeys(data) {
+      let first = doctorReservationKey(data.doctorId, data.startHour);
+      let second = doctorReservationKey(data.doctorId, data.startHour + 1);
+      return data.reservationIntervalKeys is list
+        && data.slotKey == paddedHour(data.startHour) + '00'
+        && data.startTime == paddedHour(data.startHour) + ':00'
+        && ((data.durationMinutes <= 60
+          && data.reservationIntervalKeys.size() == 1
+          && data.reservationIntervalKeys[0] == first)
+          || (data.durationMinutes > 60
+            && data.reservationIntervalKeys.size() == 2
+            && data.startHour < 23
+            && data.reservationIntervalKeys[0] == first
+            && data.reservationIntervalKeys[1] == second));
+    }
+
+    function validDoctorLedgerState(ledger, data, reference) {
+      // The ledger write rule validates the reservation map and no-overwrite
+      // transition. This after-state check links the appointment to that
+      // write and checks the shared date exceptions without repeating map
+      // lookups on both writes in the same transaction.
+      let first = data.reservationIntervalKeys[0];
+      let second = data.durationMinutes > 60 ? data.reservationIntervalKeys[1] : '';
+      return data.reservationIntervalKeys is list
+        && data.reservationIntervalKeys.size() in [1, 2]
+        && ledger.data.isClosed == false
+        && !(first in ledger.data.blockedIntervals)
+        && (data.durationMinutes <= 60 || !(second in ledger.data.blockedIntervals))
+        && ledger.data.lastMutation.reference == reference
+        && ledger.data.lastMutation.keys == data.reservationIntervalKeys;
+    }
+
+    function validPatientDoctorAppointmentCreate(reference) {
+      let data = request.resource.data;
+      let branch = get(branchPath(data.branchId));
+      let schedule = get(schedulePath(data.branchId));
+      let serviceDoc = get(servicePath(data.serviceId));
+      let doctor = get(doctorPath(data.doctorId));
+      let ledger = getAfter(ledgerPath(data.branchId, data.dateKey));
+      // The paired ledger write independently requires a Patient profile and
+      // a new appointment document. Requiring it atomically lets this rule
+      // avoid a duplicate profile lookup while preserving Patient-only writes.
+      return signedIn()
+        // Every expected field is read and validated in the appointment and
+        // reservation rules. Exact count rejects additions without the
+        // quadratic hasAll/hasOnly cost on this larger document.
+        && data.keys().size() == 28
+        && reference == data.reference
+        && data.uid == request.auth.uid
+        && data.status == 'Requested'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && data.reservationIntervalKeys is list
+        && data.reservationIntervalKeys.size() in [1, 2]
+        && data.durationMinutes is int
+        && data.durationMinutes >= 1 && data.durationMinutes <= 120
+        && validDoctorLedgerState(ledger, data, reference)
+        && data.branchName == branch.data.name
+        && data.branchAddress == branch.data.address
+        && data.branchPhone == branch.data.phone
+        && branch.data.active == true
+        && data.serviceName == serviceDoc.data.name
+        && serviceDoc.data.active == true
+        && serviceDoc.data.durationMinutes == data.durationMinutes
+        && data.serviceId is string
+        && bookingServiceAssignmentIsEnabled(data.serviceId, data.branchId)
+        && doctor.data.branchId == data.branchId
+        && doctor.data.active == true
+        && data.doctorName == doctor.data.name
+        && validBookingDate(data, schedule.data, doctor.data)
+        && data.startHour is int
+        && data.startHour >= 0 && data.startHour <= 23
+        && data.slotKey == paddedHour(data.startHour) + '00'
+        && data.startTime == paddedHour(data.startHour) + ':00'
+        && data.slot == displayTimeForHour(data.startHour)
+        && validBranchHours(schedule.data, data)
+        && data.doctorPreference in ['specific', 'noPreference']
+        && data.preferredDoctorId == (data.doctorPreference == 'specific' ? data.doctorId : null);
+    }
+
+    function validPatientBookingContact(data) {
+      return data.fullName is string && data.fullName.size() > 0 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() > 3
+        && data.phone is string && data.phone.matches('^[0-9]{10,11}$')
+        && data.reason is string && data.reason.size() <= 500;
+    }
+
+    function validPatientDirectDoctorReschedule(reference, profile) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let branch = get(branchPath(after.branchId));
+      let schedule = get(schedulePath(after.branchId));
+      let serviceDoc = get(servicePath(after.serviceId));
+      let doctor = get(doctorPath(after.doctorId));
+      let ledger = getAfter(ledgerPath(after.branchId, after.dateKey));
+      let change = getAfter(changePath(reference, after.lastChangeId));
+      return profile.data.role == 'patient'
+        && before.uid == request.auth.uid
+        && before.status == 'Requested'
+        && !('pendingChangeId' in before)
+        && after.diff(before).affectedKeys().hasOnly(['dateKey', 'slot', 'slotKey', 'startTime', 'startHour', 'appointmentDate', 'appointmentAt',
+          'doctorId', 'doctorName', 'doctorPreference', 'preferredDoctorId', 'reservationIntervalKeys', 'rescheduleReason', 'lastChangeId', 'updatedAt'])
+        && after.uid == before.uid
+        && after.branchId == before.branchId
+        && after.serviceId == before.serviceId
+        && after.status == 'Requested'
+        && after.updatedAt == request.time
+        && after.lastChangeId is string
+        && change.data.kind == 'directReschedule'
+        && change.data.status == 'completed'
+        && change.data.createdAt == request.time
+        && change.data.nextDateKey == after.dateKey
+        && change.data.nextSlot == after.slot
+        && change.data.actualDoctorId == after.doctorId
+        && after.branchName == branch.data.name
+        && after.branchAddress == branch.data.address
+        && after.branchPhone == branch.data.phone
+        && branch.data.active == true
+        && serviceDoc.data.active == true
+        && serviceDoc.data.durationMinutes == after.durationMinutes
+        && doctor.data.branchId == after.branchId
+        && doctor.data.active == true
+        && doctor.data.name == after.doctorName
+        && after.doctorPreference in ['specific', 'noPreference']
+        && after.preferredDoctorId == (after.doctorPreference == 'specific' ? after.doctorId : null)
+        && validBookingDate(after, schedule.data, doctor.data)
+        && after.slotKey == paddedHour(after.startHour) + '00'
+        && after.startTime == paddedHour(after.startHour) + ':00'
+        && after.slot == displayTimeForHour(after.startHour)
+        && validBranchHours(schedule.data, after)
+        && validDoctorLedgerState(ledger, after, reference);
+    }
+
+    function validPatientPendingChangeParentUpdate(reference) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let profile = get(userPath(request.auth.uid));
+      let change = getAfter(changePath(reference, after.pendingChangeId));
+      return profile.data.role == 'patient'
+        && before.uid == request.auth.uid
+        && before.status == 'Upcoming'
+        && !('pendingChangeId' in before)
+        && after.diff(before).affectedKeys().hasOnly(['pendingChangeId', 'updatedAt'])
+        && after.pendingChangeId is string
+        && after.updatedAt == request.time
+        && change.data.status == 'pending'
+        && change.data.kind in ['reschedule', 'cancellation'];
+    }
+
+    function changePath(reference, changeId) {
+      return /databases/$(database)/documents/appointments/$(reference)/changes/$(changeId);
+    }
+
+    function validPatientChangeCreate(reference, changeId) {
+      let data = request.resource.data;
+      let profile = get(userPath(request.auth.uid));
+      let before = get(appointmentPath(reference));
+      let after = getAfter(appointmentPath(reference));
+      let requestChange = data.kind in ['reschedule', 'cancellation'];
+      let directChange = data.kind == 'directReschedule';
+      return profile.data.role == 'patient'
+        && before.data.uid == request.auth.uid
+        && data.status in ['pending', 'completed']
+        && data.createdAt == request.time
+        && data.keys().hasOnly(['kind', 'status', 'branchId', 'reason', 'createdAt', 'preferredDateKey', 'preferredSlot',
+          'preferredDoctorId', 'previousDateKey', 'previousSlot', 'previousDoctorId', 'nextDateKey', 'nextSlot', 'actualDoctorId'])
+        && (requestChange
+          ? before.data.status == 'Upcoming'
+            && data.branchId == before.data.branchId
+            && after.data.pendingChangeId == changeId
+            && !('pendingChangeId' in before.data)
+            && data.status == 'pending'
+            && data.reason is string && data.reason.size() > 0 && data.reason.size() <= 500
+            && (data.kind == 'cancellation'
+              ? !('preferredDateKey' in data) && !('preferredSlot' in data) && !('preferredDoctorId' in data)
+              : data.preferredDateKey is string
+                && data.preferredDateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                && data.preferredSlot is string
+                && data.preferredSlot.matches('^(0[1-9]|1[0-2]):00 (AM|PM)$')
+                && (data.preferredDoctorId == null || data.preferredDoctorId is string))
+          : directChange
+            && before.data.status == 'Requested'
+            && after.data.lastChangeId == changeId
+            && after.data.status == 'Requested'
+            && after.data.branchId == before.data.branchId
+            && after.data.serviceId == before.data.serviceId
+            && data.status == 'completed'
+            && data.reason is string && data.reason.size() > 0 && data.reason.size() <= 500
+            && data.previousDateKey == before.data.dateKey
+            && data.previousSlot == before.data.slot
+            && data.previousDoctorId == before.data.doctorId
+            && data.nextDateKey == after.data.dateKey
+            && data.nextSlot == after.data.slot
+            && data.actualDoctorId == after.data.doctorId);
+    }
+
+    function canReadAppointmentChange(reference) {
+      let parent = get(appointmentPath(reference));
+      return canReadAppointment(parent.data.branchId, parent.data.uid);
+    }
+
+    function validStaffChangeDecision(reference, changeId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let profile = get(userPath(request.auth.uid));
+      let parentAfter = getAfter(appointmentPath(reference));
+      return before.status == 'pending'
+        && before.kind in ['cancellation', 'reschedule']
+        && before.branchId is string
+        && after.branchId == before.branchId
+        && after.kind == before.kind
+        && after.reason == before.reason
+        && after.createdAt == before.createdAt
+        && after.diff(before).affectedKeys().hasOnly(['status', 'decisionNote', 'decidedAt', 'actualDoctorId'])
+        && after.status in ['approved', 'rejected']
+        && after.decisionNote is string
+        && after.decisionNote.size() <= 500
+        && after.decidedAt == request.time
+        && (after.status == 'approved'
+          ? (before.kind == 'cancellation'
+            ? after.diff(before).affectedKeys().hasOnly(['status', 'decisionNote', 'decidedAt'])
+            : after.actualDoctorId is string)
+          : after.diff(before).affectedKeys().hasOnly(['status', 'decisionNote', 'decidedAt']))
+        && parentAfter.data.lastChangeId == changeId
+        && !('pendingChangeId' in parentAfter.data)
+        && (after.status != 'approved' || before.kind != 'reschedule'
+          || (parentAfter.data.status == 'Upcoming'
+            && parentAfter.data.doctorId == after.actualDoctorId
+            && validStaffRescheduleChangeTime(before, after, parentAfter)))
+        && (profile.data.role == 'admin'
+          || (profile.data.role == 'staff'
+            && profile.data.active == true
+            && profile.data.provisioningStatus == 'complete'
+            && profile.data.branchId == before.branchId));
+    }
+
+    function validLedgerBookingCreate(branchId, dateKey) {
+      let data = request.resource.data;
+      let mutation = data.lastMutation;
+      let appointment = getAfter(appointmentPath(mutation.reference));
+      return isPatient()
+        && validLedgerDocument(branchId, dateKey, data)
+        && mutation is map
+        && mutation.kind == 'reserve'
+        && mutation.key is string
+        && mutation.key.matches('^legacy__(0[0-9]|1[0-9]|2[0-3])00$')
+        && mutation.reference is string
+        && data.reservations.size() == 1
+        && data.reservations[mutation.key] == mutation.reference
+        && data.isClosed == false
+        && !(appointment.data.slotKey in data.blockedIntervals)
+        && appointment.data.uid == request.auth.uid
+        && appointment.data.status == 'Requested'
+        && appointment.data.branchId == branchId
+        && appointment.data.dateKey == dateKey
+        && mutation.key == 'legacy__' + appointment.data.slotKey
+        && appointment.data.reservationIntervalKeys == [mutation.key];
+    }
+
+    function validStaffRescheduleChangeTime(before, change, parentAfter) {
+      let schedule = get(schedulePath(before.branchId));
+      let doctor = get(doctorPath(parentAfter.data.doctorId));
+      return parentAfter.data.branchId == before.branchId
+        && parentAfter.data.dateKey == change.preferredDateKey
+        && parentAfter.data.slot == change.preferredSlot
+        && parentAfter.data.preferredDoctorId == change.preferredDoctorId
+        && doctor.data.branchId == before.branchId
+        && doctor.data.active == true
+        && validBranchHours(schedule.data, parentAfter.data)
+        && validBookingDate(parentAfter.data, schedule.data, doctor.data)
+        && legacyClosedDateAllowsBooking(schedule.data, parentAfter.data.dateKey)
+        && validNoLegacyBlock(schedule.data, parentAfter.data.dateKey, parentAfter.data.startHour)
+        && (parentAfter.data.durationMinutes <= 60
+          || validNoLegacyBlock(schedule.data, parentAfter.data.dateKey, parentAfter.data.startHour + 1));
+    }
+
+    function validLedgerBookingUpdate(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let reservationChanges = after.reservations.diff(before.reservations);
+      let appointment = getAfter(appointmentPath(mutation.reference));
+      let sameExceptions = (!('blockedIntervals' in before) || after.blockedIntervals == before.blockedIntervals)
+        && (!('isClosed' in before) || after.isClosed == before.isClosed)
+        && (!('closedReason' in before) || after.closedReason == before.closedReason);
+      let reserve = mutation.kind == 'reserve'
+        && reservationChanges.addedKeys().size() == 1
+        && reservationChanges.removedKeys().size() == 0
+        && !(mutation.key in before.reservations)
+        && !(appointment.data.slotKey in after.blockedIntervals)
+        && after.reservations[mutation.key] == mutation.reference
+        && appointment.data.uid == request.auth.uid
+        && appointment.data.status == 'Requested'
+        && appointment.data.branchId == branchId
+        && appointment.data.dateKey == dateKey
+        && mutation.key == 'legacy__' + appointment.data.slotKey;
+      let release = mutation.kind == 'release'
+        && reservationChanges.removedKeys().size() == 1
+        && reservationChanges.addedKeys().size() == 0
+        && before.reservations[mutation.key] == mutation.reference
+        && !(mutation.key in after.reservations)
+        && appointment.data.uid == request.auth.uid
+        && appointment.data.status == 'Cancelled'
+        && appointment.data.branchId == branchId
+        && appointment.data.dateKey == dateKey
+        && appointment.data.reservationIntervalKeys == [mutation.key];
+      let move = mutation.kind == 'move'
+        && validLedgerMove(branchId, dateKey, after, before, mutation, reservationChanges);
+      return isPatient()
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation', 'blockedIntervals', 'isClosed', 'closedReason'])
+        && sameExceptions
+        && !after.isClosed
+        && (reserve || release || move);
+    }
+
+    function appointmentReservationKeysMatch(data, reservationMap, reference) {
+      let first = data.reservationIntervalKeys[0];
+      let second = data.durationMinutes > 60 ? data.reservationIntervalKeys[1] : '';
+      return validDoctorReservationKeys(data)
+        && reservationMap[first] == reference
+        && (data.durationMinutes <= 60 || reservationMap[second] == reference);
+    }
+
+    function validDoctorLedgerCreate(branchId, dateKey) {
+      let data = request.resource.data;
+      let mutation = data.lastMutation;
+      let profile = get(userPath(request.auth.uid));
+      let schedule = get(schedulePath(branchId));
+      let appointment = getAfter(appointmentPath(mutation.reference));
+      let keys = appointment.data.reservationIntervalKeys;
+      return profile.data.role == 'patient'
+        && validLedgerDocument(branchId, dateKey, data)
+        && mutation.kind == 'reserve'
+        && mutation.reference is string
+        && keys is list
+        && keys.size() in [1, 2]
+        && mutation.key == keys[0]
+        && mutation.keys == keys
+        && data.reservations.size() == keys.size()
+        // The appointment create rule validates branch/service/doctor/time
+        // eligibility. This write validates reservation ownership and the
+        // contact snapshot; requiring no prior appointment proves both rules
+        // are evaluated for this atomic new-booking request.
+        && !exists(appointmentPath(mutation.reference))
+        && validPatientBookingContact(appointment.data)
+        && appointment.data.uid == request.auth.uid
+        && appointment.data.status == 'Requested'
+        && appointment.data.branchId == branchId
+        && appointment.data.dateKey == dateKey
+        && legacyClosedDateAllowsBooking(schedule.data, dateKey)
+        && validNoLegacyBlock(schedule.data, dateKey, appointment.data.startHour)
+        && (appointment.data.durationMinutes <= 60
+          || validNoLegacyBlock(schedule.data, dateKey, appointment.data.startHour + 1))
+        && validDoctorReservationKeys(appointment.data)
+        && !(keys[0] in data.blockedIntervals)
+        && (keys.size() == 1 || !(keys[1] in data.blockedIntervals))
+        && data.reservations[keys[0]] == mutation.reference
+        && (keys.size() == 1 || data.reservations[keys[1]] == mutation.reference)
+        && data.isClosed == false
+        && data.lastMutation.keys().hasOnly(['kind', 'key', 'keys', 'reference']);
+    }
+
+    function validDateLedgerCreate(slotId) {
+      let data = request.resource.data;
+      let mutation = data.lastMutation;
+      return slotId == data.branchId + '__' + data.dateKey
+        && (mutation == null
+          ? validLedgerExceptionCreate(data.branchId, data.dateKey)
+          : (mutation is map && mutation.kind == 'staffMoveReserve'
+            ? false
+            : (mutation is map && 'keys' in mutation && mutation.keys is list
+              ? validDoctorLedgerCreate(data.branchId, data.dateKey)
+              : validLedgerBookingCreate(data.branchId, data.dateKey))));
+    }
+
+    function validDoctorLedgerReserveUpdate(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let profile = get(userPath(request.auth.uid));
+      let schedule = get(schedulePath(branchId));
+      let appointment = getAfter(appointmentPath(mutation.reference));
+      let reservationChanges = after.reservations.diff(before.reservations);
+      let directMove = mutation.kind == 'moveReserve';
+      return profile.data.role == 'patient'
+        && mutation.kind in ['reserve', 'moveReserve']
+        && mutation.reference is string
+        && mutation.keys is list
+        && mutation.keys.size() in [1, 2]
+        && mutation.key == mutation.keys[0]
+        && after.reservations is map
+        // Check both the first and optional second hourly interval against
+        // the date ledger's authoritative blocked-time state.
+        && !(mutation.keys[0] in after.blockedIntervals)
+        && (mutation.keys.size() == 1 || !(mutation.keys[1] in after.blockedIntervals))
+        // Fail conflicting claims before evaluating the remaining booking
+        // validation. This keeps denied concurrent writes below the Rules
+        // expression budget while still requiring new keys, never overwrites.
+        && !(mutation.keys[0] in before.reservations)
+        && (mutation.keys.size() == 1 || !(mutation.keys[1] in before.reservations))
+        && reservationChanges.addedKeys().size() == mutation.keys.size()
+        && reservationChanges.removedKeys().size() == 0
+        && reservationChanges.changedKeys().size() == 0
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
+        && after.blockedIntervals == before.blockedIntervals
+        && after.isClosed == before.isClosed
+        && after.closedReason == before.closedReason
+        && after.isClosed == false
+        && mutation.keys == appointment.data.reservationIntervalKeys
+        && appointment.data.uid == request.auth.uid
+        && appointment.data.status == 'Requested'
+        && appointment.data.branchId == branchId
+        && appointment.data.dateKey == dateKey
+        && (directMove || (!exists(appointmentPath(mutation.reference))
+          && validPatientBookingContact(appointment.data)))
+        && legacyClosedDateAllowsBooking(schedule.data, dateKey)
+        && validNoLegacyBlock(schedule.data, dateKey, appointment.data.startHour)
+        && (appointment.data.durationMinutes <= 60
+          || validNoLegacyBlock(schedule.data, dateKey, appointment.data.startHour + 1))
+        // Validate exact doctor/hour/duration keys at the reservation write.
+        // Appointment validation separately proves the atomic link to this
+        // ledger entry through getAfter().
+        && validDoctorReservationKeys(appointment.data)
+        && after.reservations[mutation.keys[0]] == mutation.reference
+        && (mutation.keys.size() == 1 || after.reservations[mutation.keys[1]] == mutation.reference)
+        && (!directMove || (get(appointmentPath(mutation.reference)).data.status == 'Requested'
+          && get(appointmentPath(mutation.reference)).data.uid == request.auth.uid
+          && get(appointmentPath(mutation.reference)).data.branchId == appointment.data.branchId
+          && get(appointmentPath(mutation.reference)).data.dateKey != appointment.data.dateKey));
+    }
+
+    function validDoctorLedgerMoveUpdate(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let profile = get(userPath(request.auth.uid));
+      let oldAppointment = get(appointmentPath(mutation.reference));
+      let nextAppointment = getAfter(appointmentPath(mutation.reference));
+      let changes = after.reservations.diff(before.reservations);
+      let oldKeys = oldAppointment.data.reservationIntervalKeys;
+      let newKeys = nextAppointment.data.reservationIntervalKeys;
+      return profile.data.role == 'patient'
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
+        && after.blockedIntervals == before.blockedIntervals
+        && after.isClosed == before.isClosed
+        && after.closedReason == before.closedReason
+        && mutation.kind == 'move'
+        && mutation.reference is string
+        && oldAppointment.data.uid == request.auth.uid
+        && oldAppointment.data.status == 'Requested'
+        && nextAppointment.data.uid == request.auth.uid
+        && nextAppointment.data.status == 'Requested'
+        && oldAppointment.data.branchId == branchId && oldAppointment.data.dateKey == dateKey
+        && nextAppointment.data.branchId == branchId && nextAppointment.data.dateKey == dateKey
+        && oldAppointment.data.serviceId == nextAppointment.data.serviceId
+        && oldAppointment.data.reservationIntervalKeys.size() in [1, 2]
+        && nextAppointment.data.reservationIntervalKeys.size() in [1, 2]
+        && validDoctorReservationKeys(nextAppointment.data)
+        && before.reservations[oldKeys[0]] == mutation.reference
+        && !(oldKeys[0] in newKeys) == !(oldKeys[0] in after.reservations)
+        && (oldKeys.size() == 1 || (before.reservations[oldKeys[1]] == mutation.reference
+          && (!(oldKeys[1] in newKeys) == !(oldKeys[1] in after.reservations))))
+        && after.reservations[newKeys[0]] == mutation.reference
+        && ((newKeys[0] in oldKeys) || !(newKeys[0] in before.reservations))
+        && (newKeys.size() == 1 || (after.reservations[newKeys[1]] == mutation.reference
+          && ((newKeys[1] in oldKeys) || !(newKeys[1] in before.reservations))))
+        && changes.changedKeys().size() == 0
+        && changes.addedKeys().size() == (newKeys.size() - (newKeys[0] in oldKeys ? 1 : 0) - (newKeys.size() == 2 && newKeys[1] in oldKeys ? 1 : 0))
+        && changes.removedKeys().size() == (oldKeys.size() - (oldKeys[0] in newKeys ? 1 : 0) - (oldKeys.size() == 2 && oldKeys[1] in newKeys ? 1 : 0));
+    }
+
+    function validDoctorLedgerMoveRelease(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let profile = get(userPath(request.auth.uid));
+      let oldAppointment = get(appointmentPath(mutation.reference));
+      let nextAppointment = getAfter(appointmentPath(mutation.reference));
+      let keys = oldAppointment.data.reservationIntervalKeys;
+      let changes = after.reservations.diff(before.reservations);
+      return profile.data.role == 'patient'
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
+        && after.blockedIntervals == before.blockedIntervals
+        && after.isClosed == before.isClosed
+        && after.closedReason == before.closedReason
+        && mutation.kind == 'moveRelease'
+        && oldAppointment.data.uid == request.auth.uid
+        && oldAppointment.data.status == 'Requested'
+        && nextAppointment.data.uid == request.auth.uid
+        && nextAppointment.data.status == 'Requested'
+        && oldAppointment.data.branchId == branchId && oldAppointment.data.dateKey == dateKey
+        && (nextAppointment.data.branchId != branchId || nextAppointment.data.dateKey != dateKey)
+        && keys.size() in [1, 2]
+        && before.reservations[keys[0]] == mutation.reference
+        && !(keys[0] in after.reservations)
+        && (keys.size() == 1 || (before.reservations[keys[1]] == mutation.reference && !(keys[1] in after.reservations)))
+        && changes.removedKeys().size() == keys.size()
+        && changes.addedKeys().size() == 0
+        && changes.changedKeys().size() == 0;
+    }
+
+    function validLedgerMove(branchId, dateKey, after, before, mutation, changes) {
+      let oldAppointment = getAfter(appointmentPath(mutation.previousReference));
+      let nextAppointment = getAfter(appointmentPath(mutation.reference));
+      return mutation.key is string
+        && mutation.previousKey is string
+        && mutation.reference is string
+        && mutation.previousReference is string
+        && mutation.key != mutation.previousKey
+        && changes.addedKeys().size() == 1
+        && changes.removedKeys().size() == 1
+        && before.reservations[mutation.previousKey] == mutation.previousReference
+        && !(mutation.previousKey in after.reservations)
+        && !(mutation.key in before.reservations)
+        && after.reservations[mutation.key] == mutation.reference
+        && oldAppointment.data.uid == request.auth.uid
+        && oldAppointment.data.status == 'Cancelled'
+        && oldAppointment.data.branchId == branchId
+        && oldAppointment.data.dateKey == dateKey
+        && oldAppointment.data.reservationIntervalKeys == [mutation.previousKey]
+        && nextAppointment.data.uid == request.auth.uid
+        && nextAppointment.data.status == 'Requested'
+        && nextAppointment.data.branchId == branchId
+        && nextAppointment.data.dateKey == dateKey
+        && nextAppointment.data.reservationIntervalKeys == [mutation.key];
+    }
+
+    function validLedgerReleaseUpdate(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let appointment = getAfter(appointmentPath(mutation.reference));
+      let reservationChanges = after.reservations.diff(before.reservations);
+      let profile = get(userPath(request.auth.uid));
+      let keys = appointment.data.reservationIntervalKeys;
+      let allowed = profile.data.role == 'admin'
+        || (profile.data.role == 'staff'
+          && profile.data.active == true
+          && profile.data.provisioningStatus == 'complete'
+          && profile.data.branchId == branchId
+          && get(branchPath(branchId)).data.active == true)
+        || (profile.data.role == 'patient' && appointment.data.uid == request.auth.uid);
+      return allowed
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
+        && mutation.kind == 'release'
+        && mutation.key is string
+        && before.reservations[mutation.key] == mutation.reference
+        && !(mutation.key in after.reservations)
+        && reservationChanges.addedKeys().size() == 0
+        && reservationChanges.changedKeys().size() == 0
+        && appointment.data.status == 'Cancelled'
+        && appointment.data.branchId == branchId
+        && appointment.data.dateKey == dateKey
+        && keys is list
+        && keys.size() in [1, 2]
+        && (('keys' in mutation && mutation.keys == keys)
+          || (!('keys' in mutation) && keys.size() == 1 && mutation.key == keys[0]))
+        && mutation.key == keys[0]
+        && before.reservations[keys[0]] == mutation.reference
+        && !(keys[0] in after.reservations)
+        && (keys.size() == 1 || (before.reservations[keys[1]] == mutation.reference && !(keys[1] in after.reservations)))
+        && reservationChanges.removedKeys().size() == keys.size();
+    }
+
+    function reservationReleased(appointment) {
+      let ledger = getAfter(ledgerPath(appointment.branchId, appointment.dateKey));
+      return !('reservationIntervalKeys' in appointment)
+        || (appointment.reservationIntervalKeys.size() == 1
+          && !(appointment.reservationIntervalKeys[0] in ledger.data.reservations))
+        || (appointment.reservationIntervalKeys.size() == 2
+          && !(appointment.reservationIntervalKeys[0] in ledger.data.reservations)
+          && !(appointment.reservationIntervalKeys[1] in ledger.data.reservations));
+    }
+
+    function validDoctor(data) {
+      return data.keys().hasAll(['name', 'specialty', 'branchId', 'days', 'active'])
+        && data.keys().hasOnly(['name', 'specialty', 'branchId', 'days', 'active', 'availabilityWindows'])
+        && data.name is string
+        && data.specialty is string
+        && data.branchId is string
+        && data.days is string
+        && data.active is bool
+        && (!('availabilityWindows' in data) || validDoctorAvailabilityShape(data.availabilityWindows))
+        && existsAfter(/databases/$(database)/documents/branches/$(data.branchId));
+    }
+
+    function validDoctorCreate(data) {
+      return validDoctor(data)
+        && (!('availabilityWindows' in data) || validEmptyDoctorAvailability(data.availabilityWindows));
+    }
+
+    function validAdminDoctorUpdate() {
+      return isAdmin()
+        && validDoctor(request.resource.data)
+        && validDoctorAvailabilityChange(resource.data, request.resource.data);
+    }
+
+    // The fixed weekday-key set is bounded. Availability changes are written
+    // one weekday at a time so each non-null interval is validated within the
+    // Rules expression budget; an initial map can contain only null days.
+    function validDoctorAvailabilityShape(value) {
+      return value is map
+        && value.keys().hasAll(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])
+        && value.keys().size() == 7;
+    }
+
+    function validEmptyDoctorAvailability(value) {
+      return validDoctorAvailabilityShape(value)
+        && value.monday == null
+        && value.tuesday == null
+        && value.wednesday == null
+        && value.thursday == null
+        && value.friday == null
+        && value.saturday == null
+        && value.sunday == null;
+    }
+
+    function validDoctorAvailabilityChange(beforeData, afterData) {
+      return !('availabilityWindows' in afterData)
+        || (('availabilityWindows' in beforeData)
+          ? (afterData.availabilityWindows == beforeData.availabilityWindows
+            || validOneDayAvailabilityChange(beforeData.availabilityWindows, afterData.availabilityWindows))
+          : validEmptyDoctorAvailability(afterData.availabilityWindows));
+    }
+
+    function validOneDayAvailabilityChange(before, after) {
+      let changed = after.diff(before).affectedKeys();
+      return validDoctorAvailabilityShape(before)
+        && validDoctorAvailabilityShape(after)
+        && changed.size() == 1
+        && ((changed.hasOnly(['monday']) && validAvailabilityWindow(after.monday))
+          || (changed.hasOnly(['tuesday']) && validAvailabilityWindow(after.tuesday))
+          || (changed.hasOnly(['wednesday']) && validAvailabilityWindow(after.wednesday))
+          || (changed.hasOnly(['thursday']) && validAvailabilityWindow(after.thursday))
+          || (changed.hasOnly(['friday']) && validAvailabilityWindow(after.friday))
+          || (changed.hasOnly(['saturday']) && validAvailabilityWindow(after.saturday))
+          || (changed.hasOnly(['sunday']) && validAvailabilityWindow(after.sunday)));
+    }
+
+    function validAvailabilityWindow(window) {
+      return window == null
+        || (window is map
+          && window.keys().hasAll(['start', 'end'])
+          && window.keys().size() == 2
+          && window.start is string
+          && window.end is string
+          && (window.start + '#' + window.end).matches('^[0-9]{2}:[0-5][0-9]#[0-9]{2}:[0-5][0-9]$')
+          && window.start < '24:00'
+          && window.end < '24:00'
+          && window.end > window.start);
+    }
+
+    function validStaffDoctorAvailabilityUpdate() {
+      return staffOwnsBranch(resource.data.branchId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availabilityWindows'])
+        && 'availabilityWindows' in request.resource.data
+        && validDoctorAvailabilityChange(resource.data, request.resource.data)
+        && request.resource.data.name == resource.data.name
+        && request.resource.data.specialty == resource.data.specialty
+        && request.resource.data.branchId == resource.data.branchId
+        && request.resource.data.days == resource.data.days
+        && request.resource.data.active == resource.data.active;
+    }
+
+    function validBranchDocument(data) {
+      return data.keys().hasAll(['order', 'name', 'address', 'phone', 'hours', 'active'])
+        && data.keys().hasOnly(['order', 'name', 'address', 'phone', 'hours', 'active'])
+        && data.order is int
+        && data.name is string
+        && data.address is string
+        && data.phone is string
+        && data.hours is string
+        && data.active is bool;
+    }
+
+    function validSchedule(data) {
+      return data.keys().hasAll(['open', 'close', 'duration', 'blockedSlots', 'closedDates'])
+        && data.keys().hasOnly(['open', 'close', 'duration', 'operatingDays', 'blockedSlots', 'closedDates', 'legacyClosedDateKeys', 'legacyClosureMutation'])
+        && data.open is string
+        && data.open.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && data.close is string
+        && data.close.matches('^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$')
+        && data.open < data.close
+        && data.duration in [30, 60]
+        && (!('operatingDays' in data)
+          || (data.operatingDays is list
+            && data.operatingDays.size() > 0
+            && data.operatingDays.size() <= 7
+            && data.operatingDays.hasOnly(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])
+            && data.operatingDays.toSet().size() == data.operatingDays.size()))
+        && data.blockedSlots is list
+        && data.closedDates is list
+        && (!('legacyClosedDateKeys' in data) || data.legacyClosedDateKeys is map)
+        && (!('legacyClosureMutation' in data)
+          || (data.legacyClosureMutation is map
+            && data.legacyClosureMutation.keys().hasOnly(['dateKey', 'action'])
+            && data.legacyClosureMutation.dateKey is string
+            && data.legacyClosureMutation.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && data.legacyClosureMutation.action == 'reopen'));
+    }
+
+    function servicePath(serviceId) {
+      return /databases/$(database)/documents/services/$(serviceId);
+    }
+
+    function schedulePath(branchId) {
+      return /databases/$(database)/documents/schedules/$(branchId);
+    }
+
+    function doctorPath(doctorId) {
+      return /databases/$(database)/documents/doctors/$(doctorId);
+    }
+
+    function branchPath(branchId) {
+      return /databases/$(database)/documents/branches/$(branchId);
+    }
+
+    function serviceAssignmentPath(serviceId, branchId) {
+      return /databases/$(database)/documents/services/$(serviceId)/branchAssignments/$(branchId);
+    }
+
+    function legacyServiceAssignmentPath(serviceId, branchId) {
+      return /databases/$(database)/documents/services/$(serviceId)/branches/$(branchId);
+    }
+
+    // Current assignments take precedence. Legacy assignments remain usable
+    // only when no current assignment exists for that service and branch.
+    // The doctor roster is verified on the doctor document itself below.
+    function currentServiceAssignmentIsEnabled(serviceId, branchId) {
+      let data = get(serviceAssignmentPath(serviceId, branchId)).data;
+      return data.branchId == branchId && data.enabled == true && data.serviceActive == true;
+    }
+
+    function legacyServiceAssignmentIsEnabled(serviceId, branchId) {
+      let data = get(legacyServiceAssignmentPath(serviceId, branchId)).data;
+      return data.branchId == branchId && data.enabled == true;
+    }
+
+    function bookingServiceAssignmentIsEnabled(serviceId, branchId) {
+      let currentPath = serviceAssignmentPath(serviceId, branchId);
+      return exists(currentPath)
+        ? currentServiceAssignmentIsEnabled(serviceId, branchId)
+        : legacyServiceAssignmentIsEnabled(serviceId, branchId);
+    }
+
+    function canReadServiceDefinition(serviceId, data) {
+      return signedIn()
+        ? canReadAuthenticatedServiceDefinition(serviceId, data)
+        : data.active == true;
+    }
+
+    function canReadAuthenticatedServiceDefinition(serviceId, data) {
+      let profile = get(userPath(request.auth.uid));
+      return profile.data.role == 'admin'
+        || (profile.data.role != 'staff' && data.active == true)
+        || (profile.data.role == 'staff' && staffCanReadService(serviceId));
+    }
+
+    function canListServiceDefinitions(data) {
+      return signedIn()
+        ? canListAuthenticatedServiceDefinitions(data)
+        : data.active == true;
+    }
+
+    function canListAuthenticatedServiceDefinitions(data) {
+      let profile = get(userPath(request.auth.uid));
+      return profile.data.role == 'admin'
+        || (profile.data.role != 'staff' && data.active == true);
+    }
+
+
+    function staffCanReadService(serviceId) {
+      let branchId = staffBranchId();
+      let currentAssignment = serviceAssignmentPath(serviceId, branchId);
+      return isActiveStaff()
+        && exists(currentAssignment)
+        && get(currentAssignment).data.branchId == branchId
+        && exists(servicePath(serviceId))
+        && get(servicePath(serviceId)).data.active == true;
+    }
+
+    function validStaffAppointmentTransition(reference, profile) {
+      return validAppointmentChangeDecision(reference, profile)
+        || (staffOwnsBranch(resource.data.branchId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && ((resource.data.status == 'Requested'
+              && request.resource.data.status in ['Upcoming', 'Cancelled'])
+            || (resource.data.status == 'Upcoming'
+              && request.resource.data.status in ['Completed', 'Cancelled']))
+          && (request.resource.data.status != 'Cancelled' || staffCancellationReleasesSlot()));
+    }
+
+    function validAppointmentChangeDecision(reference, profile) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let branch = get(branchPath(before.branchId));
+      let change = getAfter(changePath(reference, before.pendingChangeId));
+      let targetLedger = getAfter(ledgerPath(after.branchId, after.dateKey));
+      let decisionReady = 'pendingChangeId' in before
+        && before.status == 'Upcoming'
+        && after.lastChangeId == before.pendingChangeId
+        && !('pendingChangeId' in after)
+        && change.data.branchId == before.branchId
+        && change.data.status in ['approved', 'rejected'];
+      let rejected = change.data.status == 'rejected'
+        && after.status == before.status
+        && after.diff(before).affectedKeys().hasOnly(['pendingChangeId', 'lastChangeId', 'updatedAt']);
+      let cancelled = change.data.status == 'approved'
+        && change.data.kind == 'cancellation'
+        && after.status == 'Cancelled'
+        && after.diff(before).affectedKeys().hasOnly(['status', 'pendingChangeId', 'lastChangeId', 'updatedAt'])
+        && (('serviceId' in before) || !existsAfter(slotPath(before.branchId, before.dateKey, before.slotKey)))
+        && reservationReleased(before);
+      return (profile.data.role == 'admin'
+          || (profile.data.role == 'staff'
+            && profile.data.active == true
+            && profile.data.provisioningStatus == 'complete'
+            && profile.data.branchId == before.branchId
+            && branch.data.active == true))
+        && decisionReady
+        && (rejected || cancelled
+          || validStaffRescheduleDecision(reference, before, after, change, targetLedger, branch));
+    }
+
+    function validStaffRescheduleDecision(reference, before, after, change, targetLedger, branch) {
+      return change.data.status == 'approved'
+        && change.data.kind == 'reschedule'
+        && after.status == 'Upcoming'
+        && after.diff(before).affectedKeys().hasOnly(['dateKey', 'slot', 'startTime', 'startHour', 'appointmentDate',
+          'appointmentAt', 'slotKey', 'doctorId', 'doctorName', 'doctorPreference', 'preferredDoctorId',
+          'reservationIntervalKeys', 'pendingChangeId', 'lastChangeId', 'updatedAt'])
+        && after.branchId == before.branchId
+        && after.uid == before.uid
+        && after.serviceId == before.serviceId
+        && after.durationMinutes == before.durationMinutes
+        && change.data.preferredDateKey == after.dateKey
+        && change.data.preferredSlot == after.slot
+        && change.data.preferredDoctorId == after.preferredDoctorId
+        && change.data.actualDoctorId == after.doctorId
+        && validStaffRescheduleTargetEligibility(before, after, change, branch)
+        && validDoctorReservationKeys(after)
+        && validStaffRescheduleLedgerDecision(targetLedger, reference, before.pendingChangeId, after.reservationIntervalKeys, after.slotKey, after.startHour, after.durationMinutes);
+    }
+
+    function validStaffRescheduleTargetEligibility(before, after, change, branch) {
+      let serviceDoc = get(servicePath(after.serviceId));
+      let doctor = get(doctorPath(after.doctorId));
+      return after.branchId == before.branchId
+        && after.dateKey == change.data.preferredDateKey
+        && after.slot == change.data.preferredSlot
+        && after.preferredDoctorId == change.data.preferredDoctorId
+        && serviceDoc.data.active == true
+        && serviceDoc.data.durationMinutes == after.durationMinutes
+        && bookingServiceAssignmentIsEnabled(after.serviceId, after.branchId)
+        && doctor.data.branchId == after.branchId
+        && doctor.data.active == true
+        && doctor.data.name == after.doctorName;
+    }
+
+    function staffCancellationReleasesSlot() {
+      let path = slotPath(resource.data.branchId, resource.data.dateKey, resource.data.slotKey);
+      return !existsAfter(path)
+        && reservationReleased(resource.data);
+    }
+
+    function deletesSlotForCancellation(slotId) {
+      let profile = get(userPath(request.auth.uid));
+      let appointmentPathValue = appointmentPath(resource.data.reference);
+      let before = get(appointmentPathValue);
+      let after = getAfter(appointmentPathValue);
+      let ledger = getAfter(ledgerPath(resource.data.branchId, resource.data.dateKey));
+      return slotId == resource.data.branchId + '_' + resource.data.dateKey + '_' + resource.data.slotKey
+        && signedIn()
+        && (profile.data.role == 'admin'
+          || (profile.data.role == 'patient' && after.data.uid == request.auth.uid)
+          || (profile.data.role == 'staff'
+            && profile.data.active == true
+            && profile.data.provisioningStatus == 'complete'
+            && profile.data.branchId == resource.data.branchId
+            && get(branchPath(resource.data.branchId)).data.active == true))
+        && before.data.status in ['Requested', 'Upcoming']
+        && after.data.status == 'Cancelled'
+        && after.data.diff(before.data).affectedKeys().hasOnly(['status'])
+        && after.data.reference == resource.data.reference
+        && after.data.branchId == resource.data.branchId
+        && after.data.dateKey == resource.data.dateKey
+        && after.data.slotKey == resource.data.slotKey
+        && after.data.slot == resource.data.slot
+        && (!('reservationIntervalKeys' in after.data)
+          || !(after.data.reservationIntervalKeys[0] in ledger.data.reservations));
+    }
+
+    function validServiceDocument(data) {
+      return data.keys().hasAll([
+          'name', 'description', 'durationMinutes', 'requirements',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'description', 'durationMinutes', 'requirements',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 120
+        && data.description is string
+        && data.description.size() <= 1000
+        && data.durationMinutes is int
+        && data.durationMinutes >= 1
+        && data.durationMinutes <= 120
+        && data.requirements is string
+        && data.requirements.size() <= 1000
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function validServiceBranchAssignment(serviceId, branchId, data) {
+      let serviceAfter = getAfter(servicePath(serviceId));
+      return data.keys().hasAll(['serviceId', 'branchId', 'serviceActive', 'enabled', 'doctorIds', 'updatedAt'])
+        && data.keys().hasOnly(['serviceId', 'branchId', 'serviceActive', 'enabled', 'doctorIds', 'updatedAt'])
+        && data.serviceId == serviceId
+        && data.branchId == branchId
+        && data.serviceActive is bool
+        // Reading the after-state also proves the parent service exists; avoid
+        // a duplicate existsAfter(servicePath(...)) access call per assignment.
+        && data.serviceActive == serviceAfter.data.active
+        && data.enabled is bool
+        && data.doctorIds is list
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time
+        && existsAfter(branchPath(branchId));
+    }
+
+    function validLedgerDocument(branchId, dateKey, data) {
+      return data.keys().hasAll(['branchId', 'dateKey', 'schemaVersion', 'reservations', 'blockedIntervals', 'isClosed', 'closedReason', 'lastMutation'])
+        && data.keys().hasOnly(['branchId', 'dateKey', 'schemaVersion', 'reservations', 'blockedIntervals', 'isClosed', 'closedReason', 'lastMutation'])
+        && data.branchId == branchId
+        && data.dateKey == dateKey
+        && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.schemaVersion == 2
+        && data.reservations is map
+        && data.blockedIntervals is map
+        && data.isClosed is bool
+        && (data.closedReason == null || (data.closedReason is string && data.closedReason.size() <= 160))
+        && (data.lastMutation == null || data.lastMutation is map);
+    }
+
+    function isScheduleManager(branchId) {
+      return isAdmin() || staffOwnsBranch(branchId);
+    }
+
+    // Schedule edits are deliberately conservative: a date with any live
+    // reservation cannot be blocked or closed. This avoids needing Rules loops
+    // over doctor-specific reservation keys.
+    function validLedgerExceptionChange(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return (!('reservations' in before)
+          || (before.reservations is map && before.reservations.size() == 0))
+        && after.reservations.size() == 0
+        && isScheduleManager(branchId)
+        && after.branchId == branchId
+        && after.branchId == before.branchId
+        && after.dateKey == dateKey
+        && after.dateKey == before.dateKey
+        && after.schemaVersion == 2
+        && (!('schemaVersion' in before) || before.schemaVersion in [1, 2])
+        && after.keys().hasOnly(['branchId', 'dateKey', 'schemaVersion', 'reservations', 'blockedIntervals', 'isClosed', 'closedReason', 'lastMutation'])
+        && after.blockedIntervals is map
+        && after.isClosed is bool
+        && (after.closedReason == null || (after.closedReason is string && after.closedReason.size() <= 160))
+        && after.lastMutation == null
+        && (after.isClosed == (after.closedReason != null));
+    }
+
+    function validLedgerExceptionCreate(branchId, dateKey) {
+      let data = request.resource.data;
+      return isScheduleManager(branchId)
+        && validLedgerDocument(branchId, dateKey, data)
+        && data.reservations.size() == 0
+        && data.lastMutation == null;
+    }
+
+    function validLedgerUpdate(branchId, dateKey) {
+      let mutation = request.resource.data.lastMutation;
+      return mutation == null
+        ? validLedgerExceptionChange(branchId, dateKey)
+        : mutation.kind == 'staffChangeRelease'
+          ? validStaffChangeRelease(branchId, dateKey)
+        : mutation.kind == 'staffMoveReserve'
+          ? validStaffMoveReserveUpdate(branchId, dateKey)
+        : mutation.kind == 'staffMove'
+          ? validStaffMoveUpdate(branchId, dateKey)
+        : mutation.kind == 'staffMoveRelease'
+          ? validStaffMoveReleaseUpdate(branchId, dateKey)
+        : mutation.kind == 'release'
+          ? validLedgerReleaseUpdate(branchId, dateKey)
+          : mutation.kind == 'moveRelease'
+            ? validDoctorLedgerMoveRelease(branchId, dateKey)
+          : mutation.kind == 'move'
+            ? (('keys' in mutation && mutation.keys is list)
+              ? validDoctorLedgerMoveUpdate(branchId, dateKey)
+              : validLedgerBookingUpdate(branchId, dateKey))
+          : mutation.kind in ['reserve', 'moveReserve']
+            ? (('keys' in mutation && mutation.keys is list)
+              ? validDoctorLedgerReserveUpdate(branchId, dateKey)
+              : validLedgerBookingUpdate(branchId, dateKey))
+          : mutation.kind == 'legacyClosureBackfill'
+            ? validLegacyClosureBackfill(branchId, dateKey)
+            : validLedgerBookingUpdate(branchId, dateKey);
+    }
+
+    function validStaffRescheduleLedgerState(branchId, after, oldAppointment, nextAppointment, change, changeId, reference) {
+      let profile = get(userPath(request.auth.uid));
+      let keys = nextAppointment.data.reservationIntervalKeys;
+      let authorized = profile.data.role == 'admin'
+        || (profile.data.role == 'staff'
+          && profile.data.active == true
+          && profile.data.provisioningStatus == 'complete'
+          && profile.data.branchId == branchId);
+      return authorized
+        && oldAppointment.data.status == 'Upcoming'
+        && oldAppointment.data.branchId == branchId
+        && oldAppointment.data.pendingChangeId == changeId
+        && nextAppointment.data.status == 'Upcoming'
+        && nextAppointment.data.branchId == branchId
+        && nextAppointment.data.dateKey == after.dateKey
+        && !('pendingChangeId' in nextAppointment.data)
+        && nextAppointment.data.lastChangeId == changeId
+        && nextAppointment.data.uid == oldAppointment.data.uid
+        && nextAppointment.data.serviceId == oldAppointment.data.serviceId
+        && nextAppointment.data.durationMinutes == oldAppointment.data.durationMinutes
+        && change.data.branchId == branchId
+        && change.data.kind == 'reschedule'
+        && change.data.status == 'approved'
+        && change.data.preferredDateKey == after.dateKey
+        && change.data.preferredSlot == nextAppointment.data.slot
+        && change.data.preferredDoctorId == nextAppointment.data.preferredDoctorId
+        && change.data.actualDoctorId == nextAppointment.data.doctorId
+        && after.branchId == branchId
+        && after.dateKey == nextAppointment.data.dateKey
+        && after.schemaVersion == 2
+        && after.isClosed == false
+        && validDoctorReservationKeys(nextAppointment.data)
+        && keys.size() in [1, 2]
+        && after.reservations[keys[0]] == reference
+        && (keys.size() == 1 || after.reservations[keys[1]] == reference);
+    }
+
+    function validStaffRescheduleLedgerDecision(ledger, reference, changeId, keys, slotKey, startHour, durationMinutes) {
+      let mutation = ledger.data.lastMutation;
+      let secondKey = paddedHour(startHour + 1) + '00';
+      return ledger.data.schemaVersion == 2
+        && ledger.data.isClosed == false
+        && mutation is map
+        && mutation.kind in ['staffMoveReserve', 'staffMove']
+        && mutation.reference == reference
+        && mutation.changeId == changeId
+        && mutation.keys == keys
+        && keys.size() in [1, 2]
+        && ledger.data.reservations[keys[0]] == reference
+        && (keys.size() == 1 || ledger.data.reservations[keys[1]] == reference)
+        && !(slotKey in ledger.data.blockedIntervals)
+        && (durationMinutes <= 60 || !(secondKey in ledger.data.blockedIntervals));
+    }
+
+    function validStaffMoveReserveCreate(branchId, dateKey) {
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let oldAppointment = get(appointmentPath(mutation.reference));
+      let nextAppointment = getAfter(appointmentPath(mutation.reference));
+      let change = getAfter(changePath(mutation.reference, mutation.changeId));
+      let keys = nextAppointment.data.reservationIntervalKeys;
+      return mutation.kind == 'staffMoveReserve'
+        && mutation.reference is string
+        && mutation.changeId is string
+        && mutation.keys == keys
+        && mutation.key == keys[0]
+        && keys.size() in [1, 2]
+        && after.reservations.size() == keys.size()
+        && validLedgerDocument(branchId, dateKey, after)
+        && validStaffRescheduleLedgerState(branchId, after, oldAppointment, nextAppointment, change, mutation.changeId, mutation.reference)
+        && appointmentReservationKeysMatch(nextAppointment.data, after.reservations, mutation.reference)
+        && after.lastMutation.keys().hasOnly(['kind', 'reference', 'changeId', 'key', 'keys']);
+    }
+
+    function validStaffMoveReserveUpdate(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let oldAppointment = get(appointmentPath(mutation.reference));
+      let nextAppointment = getAfter(appointmentPath(mutation.reference));
+      let change = getAfter(changePath(mutation.reference, mutation.changeId));
+      let changes = after.reservations.diff(before.reservations);
+      let keys = nextAppointment.data.reservationIntervalKeys;
+      return mutation.kind == 'staffMoveReserve'
+        && mutation.reference is string
+        && mutation.changeId is string
+        && mutation.keys == keys
+        && mutation.key == keys[0]
+        && keys.size() in [1, 2]
+        && !(keys[0] in before.reservations)
+        && (keys.size() == 1 || !(keys[1] in before.reservations))
+        && changes.addedKeys().size() == keys.size()
+        && changes.removedKeys().size() == 0
+        && changes.changedKeys().size() == 0
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
+        && after.blockedIntervals == before.blockedIntervals
+        && after.isClosed == before.isClosed
+        && after.closedReason == before.closedReason
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.isClosed == false
+        && !(nextAppointment.data.slotKey in after.blockedIntervals)
+        && (nextAppointment.data.durationMinutes <= 60
+          || !(paddedHour(nextAppointment.data.startHour + 1) + '00' in after.blockedIntervals))
+        && validStaffRescheduleLedgerState(branchId, after, oldAppointment, nextAppointment, change, mutation.changeId, mutation.reference)
+        && appointmentReservationKeysMatch(nextAppointment.data, after.reservations, mutation.reference)
+        && after.lastMutation.keys().hasOnly(['kind', 'reference', 'changeId', 'key', 'keys']);
+    }
+
+    function validStaffMoveUpdate(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let oldAppointment = get(appointmentPath(mutation.reference));
+      let nextAppointment = getAfter(appointmentPath(mutation.reference));
+      let change = getAfter(changePath(mutation.reference, mutation.changeId));
+      let oldKeys = oldAppointment.data.reservationIntervalKeys;
+      let newKeys = nextAppointment.data.reservationIntervalKeys;
+      let changes = after.reservations.diff(before.reservations);
+      let removedCount = oldKeys.size() - (oldKeys[0] in newKeys ? 1 : 0)
+        - (oldKeys.size() == 2 && oldKeys[1] in newKeys ? 1 : 0);
+      let addedCount = newKeys.size() - (newKeys[0] in oldKeys ? 1 : 0)
+        - (newKeys.size() == 2 && newKeys[1] in oldKeys ? 1 : 0);
+      return mutation.kind == 'staffMove'
+        && mutation.reference is string
+        && mutation.changeId is string
+        && mutation.previousKeys == oldKeys
+        && mutation.keys == newKeys
+        && oldKeys.size() in [1, 2]
+        && newKeys.size() in [1, 2]
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
+        && after.blockedIntervals == before.blockedIntervals
+        && after.isClosed == before.isClosed
+        && after.closedReason == before.closedReason
+        && validStaffRescheduleLedgerState(branchId, after, oldAppointment, nextAppointment, change, mutation.changeId, mutation.reference)
+        && before.reservations[oldKeys[0]] == mutation.reference
+        && (oldKeys.size() == 1 || before.reservations[oldKeys[1]] == mutation.reference)
+        && after.reservations[newKeys[0]] == mutation.reference
+        && (newKeys.size() == 1 || after.reservations[newKeys[1]] == mutation.reference)
+        && (newKeys[0] in oldKeys || !(newKeys[0] in before.reservations))
+        && (newKeys.size() == 1 || newKeys[1] in oldKeys || !(newKeys[1] in before.reservations))
+        && changes.changedKeys().size() == 0
+        && changes.removedKeys().size() == removedCount
+        && changes.addedKeys().size() == addedCount;
+    }
+
+    function validStaffMoveReleaseUpdate(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let profile = get(userPath(request.auth.uid));
+      let oldAppointment = get(appointmentPath(mutation.reference));
+      let nextAppointment = getAfter(appointmentPath(mutation.reference));
+      let keys = oldAppointment.data.reservationIntervalKeys;
+      let changes = after.reservations.diff(before.reservations);
+      return mutation.kind == 'staffMoveRelease'
+        && mutation.reference is string
+        && mutation.changeId is string
+        && keys.size() in [1, 2]
+        && mutation.keys == keys
+        && (profile.data.role == 'admin'
+          || (profile.data.role == 'staff'
+            && profile.data.active == true
+            && profile.data.provisioningStatus == 'complete'
+            && profile.data.branchId == branchId))
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
+        && after.blockedIntervals == before.blockedIntervals
+        && after.isClosed == before.isClosed
+        && after.closedReason == before.closedReason
+        && oldAppointment.data.status == 'Upcoming'
+        && oldAppointment.data.branchId == branchId
+        && oldAppointment.data.dateKey == dateKey
+        && oldAppointment.data.pendingChangeId == mutation.changeId
+        && nextAppointment.data.status == 'Upcoming'
+        && nextAppointment.data.lastChangeId == mutation.changeId
+        && !('pendingChangeId' in nextAppointment.data)
+        && (nextAppointment.data.dateKey != dateKey
+          || nextAppointment.data.reservationIntervalKeys[0] != keys[0])
+        && before.reservations[keys[0]] == mutation.reference
+        && !(keys[0] in after.reservations)
+        && (keys.size() == 1 || (before.reservations[keys[1]] == mutation.reference && !(keys[1] in after.reservations)))
+        && changes.removedKeys().size() == keys.size()
+        && changes.addedKeys().size() == 0
+        && changes.changedKeys().size() == 0;
+    }
+
+    function validStaffChangeRelease(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.lastMutation;
+      let profile = get(userPath(request.auth.uid));
+      let branch = get(branchPath(branchId));
+      let oldAppointment = get(appointmentPath(mutation.reference));
+      let nextAppointment = getAfter(appointmentPath(mutation.reference));
+      let change = getAfter(changePath(mutation.reference, mutation.changeId));
+      let keys = oldAppointment.data.reservationIntervalKeys;
+      let changes = after.reservations.diff(before.reservations);
+      return mutation.kind == 'staffChangeRelease'
+        && mutation.reference is string
+        && mutation.changeId is string
+        && (profile.data.role == 'admin'
+          || (profile.data.role == 'staff'
+            && profile.data.active == true
+            && profile.data.provisioningStatus == 'complete'
+            && profile.data.branchId == branchId
+            && branch.data.active == true))
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.diff(before).affectedKeys().hasOnly(['reservations', 'lastMutation'])
+        && after.blockedIntervals == before.blockedIntervals
+        && after.isClosed == before.isClosed
+        && after.closedReason == before.closedReason
+        && oldAppointment.data.status == 'Upcoming'
+        && oldAppointment.data.pendingChangeId == mutation.changeId
+        && oldAppointment.data.branchId == branchId
+        && oldAppointment.data.dateKey == dateKey
+        && nextAppointment.data.status == 'Cancelled'
+        && nextAppointment.data.branchId == branchId
+        && nextAppointment.data.dateKey == dateKey
+        && nextAppointment.data.lastChangeId == mutation.changeId
+        && !('pendingChangeId' in nextAppointment.data)
+        && change.data.status == 'approved'
+        && change.data.kind == 'cancellation'
+        && change.data.branchId == branchId
+        && keys is list
+        && keys.size() in [1, 2]
+        && mutation.keys == keys
+        && mutation.key == keys[0]
+        && before.reservations[keys[0]] == mutation.reference
+        && !(keys[0] in after.reservations)
+        && (keys.size() == 1 || (before.reservations[keys[1]] == mutation.reference && !(keys[1] in after.reservations)))
+        && changes.removedKeys().size() == keys.size()
+        && changes.addedKeys().size() == 0
+        && changes.changedKeys().size() == 0;
+    }
+
+    // One-time Admin migration copies a legacy schedule closure onto its
+    // branch/date ledger while preserving every existing reservation.
+    function validLegacyClosureBackfill(branchId, dateKey) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return isAdmin()
+        && validLedgerDocument(branchId, dateKey, after)
+        && after.branchId == before.branchId
+        && after.dateKey == before.dateKey
+        && (!('reservations' in before)
+          ? after.reservations.size() == 0
+          : after.reservations == before.reservations)
+        && (!('blockedIntervals' in before) || after.blockedIntervals == before.blockedIntervals)
+        && after.isClosed == true
+        && after.closedReason is string
+        && after.closedReason.size() <= 160
+        && after.lastMutation.kind == 'legacyClosureBackfill'
+        && after.diff(before).affectedKeys().hasOnly(['schemaVersion', 'reservations', 'isClosed', 'closedReason', 'lastMutation', 'blockedIntervals']);
+    }
+
+    function validStaffLegacyClosureReopen(branchId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let mutation = after.legacyClosureMutation;
+      let dateKey = mutation.dateKey;
+      let ledger = getAfter(ledgerPath(branchId, dateKey));
+      let removed = before.legacyClosedDateKeys.diff(after.legacyClosedDateKeys);
+      return staffOwnsBranch(branchId)
+        && before.legacyClosedDateKeys is map
+        && after.legacyClosedDateKeys is map
+        && dateKey in before.legacyClosedDateKeys
+        && !(dateKey in after.legacyClosedDateKeys)
+        && removed.removedKeys().size() == 1
+        && removed.addedKeys().size() == 0
+        && removed.changedKeys().size() == 0
+        && mutation.action == 'reopen'
+        && after.diff(before).affectedKeys().hasOnly(['legacyClosedDateKeys', 'legacyClosureMutation'])
+        && after.open == before.open
+        && after.close == before.close
+        && after.duration == before.duration
+        && after.blockedSlots == before.blockedSlots
+        && after.closedDates == before.closedDates
+        && ledger.data.branchId == branchId
+        && ledger.data.dateKey == dateKey
+        && ledger.data.isClosed == false
+        && ledger.data.closedReason == null
+        && ledger.data.reservations.size() == 0
+        && ledger.data.lastMutation == null;
+    }
+
+    match /users/{uid} {
+      allow get: if (signedIn() && request.auth.uid == uid)
+        || (isAdmin() && resource.data.role == 'staff');
+      // Admin directory queries must constrain role == 'staff'. No broad user
+      // listing or Patient profile reads are granted to browser clients.
+      allow list: if isAdmin() && resource.data.role == 'staff';
+      // Public registration remains patient-only. Admin clients can create only
+      // pending Staff profiles. Rules cannot verify Auth existence/state, so the
+      // operator workflow coordinates Auth provisioning separately.
+      allow create: if (signedIn() && validUserCreate(uid)) || validStaffProfileCreate(uid);
+      allow update: if validStaffProfileUpdate()
+        || (isPatient()
+          && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone'])
+          && request.resource.data.name is string
+          && request.resource.data.phone is string
+          && (request.resource.data.phone == ''
+            || request.resource.data.phone.matches('^[0-9]{10,11}$')));
+      allow delete: if false;
+    }
+
+    function validAppointmentAdminUpdate(reference, profile) {
+      return (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && ((resource.data.status == 'Requested'
+              && request.resource.data.status in ['Upcoming', 'Cancelled'])
+            || (resource.data.status == 'Upcoming'
+              && request.resource.data.status in ['Completed', 'Cancelled']))
+          && (request.resource.data.status != 'Cancelled'
+            || (!existsAfter(slotPath(resource.data.branchId, resource.data.dateKey, resource.data.slotKey))
+              && reservationReleased(resource.data))))
+        || validAppointmentChangeDecision(reference, profile);
+    }
+
+    function validAppointmentPatientUpdate(reference, profile) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return before.uid == request.auth.uid
+        && (('serviceId' in before && before.serviceId is string)
+          ? ((before.status in ['Requested', 'Upcoming']
+              && after.diff(before).affectedKeys().hasOnly(['status'])
+              && after.status == 'Cancelled'
+              && !existsAfter(slotPath(before.branchId, before.dateKey, before.slotKey))
+              && reservationReleased(before))
+            || validPatientDirectDoctorReschedule(reference, profile)
+            || (before.status == 'Upcoming'
+              && !('pendingChangeId' in before)
+              && after.pendingChangeId is string
+              && validPatientPendingChangeParentUpdate(reference)))
+          : (before.status in ['Requested', 'Upcoming']
+            && after.diff(before).affectedKeys().hasOnly(['status'])
+            && after.status == 'Cancelled'
+            && !existsAfter(slotPath(before.branchId, before.dateKey, before.slotKey))
+            && reservationReleased(before)));
+    }
+
+    function validAppointmentUpdate(reference) {
+      let profile = get(userPath(request.auth.uid));
+      return signedIn()
+        && (profile.data.role == 'admin'
+          ? validAppointmentAdminUpdate(reference, profile)
+          : profile.data.role == 'patient'
+            ? validAppointmentPatientUpdate(reference, profile)
+            : profile.data.role == 'staff'
+              ? validStaffAppointmentTransition(reference, profile)
+              : false);
+    }
+
+    match /appointments/{reference} {
+      allow get, list: if canReadAppointment(resource.data.branchId, resource.data.uid);
+      allow create: if 'serviceId' in request.resource.data
+        ? (request.resource.data.serviceId is string
+          && request.resource.data.doctorId is string
+          && validPatientDoctorAppointmentCreate(reference))
+        : (isPatient() && validAppointmentCreate(reference));
+      allow update: if resource != null && validAppointmentUpdate(reference);
+      allow delete: if false;
+
+      match /changes/{changeId} {
+        allow get, list: if canReadAppointmentChange(reference);
+        allow create: if validPatientChangeCreate(reference, changeId);
+        allow update: if validStaffChangeDecision(reference, changeId);
+        allow delete: if false;
+      }
+    }
+
+    match /slots/{slotId} {
+      // Booking reads occupied slots to calculate availability. This collection
+      // is readable only by authenticated users; new slot documents omit UID.
+      allow get: if resource == null
+        ? (isPatient() || isAdmin() || staffOwnsMissingLedgerPath(slotId))
+        : canReadSlot(resource.data.branchId);
+      allow list: if canReadSlot(resource.data.branchId);
+      allow create: if slotId.matches('^.+__[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        ? validDateLedgerCreate(slotId)
+        : (slotId.matches('^.+_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{4}$')
+          && validPatientLegacySlotCreate(slotId));
+      allow update: if resource != null
+        && slotId.matches('^.+__[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && slotId == request.resource.data.branchId + '__' + request.resource.data.dateKey
+        && validLedgerUpdate(request.resource.data.branchId, request.resource.data.dateKey);
+      allow delete: if deletesSlotForCancellation(slotId);
+    }
+
+    match /branches/{branchId} {
+      // Preserve public browsing for non-Staff callers. Staff role detection
+      // includes inactive/incomplete profiles so they cannot use the public
+      // read branch as an authorization fallback.
+      allow get: if canReadPublicBranchRecord(branchId);
+      allow list: if !hasStaffRole();
+      allow create, update: if isAdmin() && validBranchDocument(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /doctors/{doctorId} {
+      allow get: if canReadPublicBranchRecord(resource.data.branchId);
+      allow list: if canReadPublicBranchRecord(resource.data.branchId);
+      allow create: if isAdmin() && validDoctorCreate(request.resource.data);
+      allow update: if validAdminDoctorUpdate() || validStaffDoctorAvailabilityUpdate();
+      allow delete: if isAdmin();
+    }
+
+    match /schedules/{branchId} {
+      allow get: if canReadPublicBranchRecord(branchId);
+      allow list: if !hasStaffRole();
+      allow create: if isAdmin()
+        && validSchedule(request.resource.data)
+        && 'operatingDays' in request.resource.data
+        && existsAfter(/databases/$(database)/documents/branches/$(branchId));
+      allow update: if (isAdmin()
+          && validSchedule(request.resource.data)
+          && 'operatingDays' in request.resource.data
+          && existsAfter(/databases/$(database)/documents/branches/$(branchId)))
+        || validStaffLegacyClosureReopen(branchId);
+      allow delete: if isAdmin();
+    }
+
+    match /services/{serviceId} {
+      // Public/patient callers may only read active service definitions. Their
+      // list queries must include active == true; admins may see all records.
+      allow get: if canReadServiceDefinition(serviceId, resource.data);
+      allow list: if canListServiceDefinitions(resource.data);
+      allow create: if isAdmin()
+        && validServiceDocument(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && validServiceDocument(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+
+      match /branches/{branchId} {
+        // Assignment visibility for booking is limited to enabled assignments
+        // for active services at active branches. Admins can manage all states.
+        allow get: if isAdmin()
+          || (!hasStaffRole() && resource.data.enabled == true
+            && resource.data.branchId == branchId
+            && !exists(serviceAssignmentPath(serviceId, branchId))
+            && get(servicePath(serviceId)).data.active == true
+            && get(branchPath(branchId)).data.active == true)
+          || (staffOwnsBranch(branchId)
+            && resource.data.enabled == true
+            && resource.data.branchId == branchId
+            && get(servicePath(serviceId)).data.active == true);
+        allow list: if isAdmin()
+          || (!hasStaffRole() && resource.data.enabled == true
+            && resource.data.branchId == branchId
+            && get(servicePath(serviceId)).data.active == true
+            && get(branchPath(branchId)).data.active == true)
+          || (isActiveStaff()
+            && resource.data.branchId == staffBranchId()
+            && resource.data.enabled == true
+            && get(servicePath(serviceId)).data.active == true);
+        allow create: if isAdmin()
+          && validServiceBranchAssignment(serviceId, branchId, request.resource.data);
+        allow update: if (isAdmin()
+            && validServiceBranchAssignment(serviceId, branchId, request.resource.data))
+          || (staffOwnsBranch(branchId)
+            && resource.data.branchId == branchId
+            && get(servicePath(serviceId)).data.active == true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+            && request.resource.data.enabled is bool
+            && request.resource.data.updatedAt == request.time
+            && request.resource.data.doctorIds == resource.data.doctorIds
+            && request.resource.data.branchId == resource.data.branchId);
+        allow delete: if false;
+      }
+
+      // New collection ID avoids collision with the root /branches collection,
+      // so branch-filtered collection-group queries can be proved by Rules.
+      match /branchAssignments/{branchId} {
+        allow get: if isAdmin()
+          || (!hasStaffRole() && resource.data.branchId == branchId
+            && resource.data.enabled == true
+            && get(servicePath(serviceId)).data.active == true
+            && get(branchPath(branchId)).data.active == true)
+          || (staffOwnsBranch(branchId)
+            && resource.data.branchId == branchId
+            && get(servicePath(serviceId)).data.active == true);
+        allow list: if isAdmin()
+          || (!hasStaffRole() && resource.data.branchId == branchId
+            && resource.data.enabled == true
+            && get(servicePath(serviceId)).data.active == true
+            && get(branchPath(branchId)).data.active == true)
+          || (isActiveStaff()
+            && resource.data.branchId == staffBranchId()
+            && get(servicePath(serviceId)).data.active == true);
+        allow create: if isAdmin()
+          && validServiceBranchAssignment(serviceId, branchId, request.resource.data);
+        allow update: if (isAdmin()
+            && validServiceBranchAssignment(serviceId, branchId, request.resource.data))
+          || (staffOwnsBranch(branchId)
+            && resource.data.branchId == branchId
+            && get(servicePath(serviceId)).data.active == true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+            && request.resource.data.enabled is bool
+            && request.resource.data.updatedAt == request.time
+            && request.resource.data.doctorIds == resource.data.doctorIds
+            && request.resource.data.branchId == resource.data.branchId);
+        allow delete: if false;
+      }
+    }
+
+    // Collection-group rules must be provable from assignment fields and the
+    // query constraints. `serviceActive` is synchronized by the Admin service
+    // save batch and is immutable to Staff, avoiding unsupported parent lookups
+    // while listing. Direct gets still verify the actual parent service.
+    match /{path=**}/branchAssignments/{assignmentId} {
+      allow list: if isAdmin()
+        || (isActiveStaff()
+          && resource.data.branchId == staffBranchId()
+          && resource.data.serviceActive == true);
+    }
+
+    // Any collection not explicitly listed above remains inaccessible.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

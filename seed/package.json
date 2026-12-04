@@ -2,6 +2,9 @@
   "name": "medicare-seed",
   "private": true,
   "type": "module",
+  "scripts": {
+    "staff": "node staff.mjs"
+  },
   "dependencies": {
     "firebase-admin": "^13.0.0"
   }
