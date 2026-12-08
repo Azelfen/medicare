@@ -31,7 +31,7 @@
 .staff-nav a { display: flex; min-height: 42px; align-items: center; gap: 11px; padding: 0 13px; border-radius: 7px; color: var(--staff-pale); font-size: 12px; font-weight: 550; transition: background .15s ease, color .15s ease; }
 .staff-nav a:hover { color: #fff; background: rgba(255, 255, 255, .08); }
 .staff-nav a.is-active { color: #fff; background: var(--staff-blue); }
-.staff-nav a:focus-visible, .staff-sidebar button:focus-visible, .staff-mobile-menu:focus-visible, .staff-button:focus-visible, .staff-link-button:focus-visible, .staff-icon-button:focus-visible { outline: 2px solid #7bc5f5; outline-offset: 2px; }
+.staff-nav a:focus-visible, .staff-sidebar button:focus-visible, .staff-mobile-menu:focus-visible, .staff-button:focus-visible, .staff-link-button:focus-visible, .staff-icon-button:focus-visible, .staff-service-action-button:focus-visible { outline: 2px solid #7bc5f5; outline-offset: 2px; }
 .staff-sidebar-account { display: flex; min-width: 0; align-items: center; gap: 9px; margin: auto 3px 0; padding: 16px 5px 12px; border-top: 1px solid rgba(214, 226, 236, .16); }
 .staff-avatar { display: grid; width: 32px; height: 32px; flex: 0 0 auto; place-items: center; border-radius: 50%; color: #fff; background: #2876a8; font-size: 12px; font-weight: 700; }
 .staff-sidebar-account > div { display: grid; min-width: 0; flex: 1; gap: 2px; }
@@ -193,6 +193,16 @@
 .staff-closure-edit label:nth-child(2) { flex: 1 1 190px; }
 .staff-schedule-list > div button, .staff-closed-list article button { flex: 0 0 auto; }
 .staff-closed-list article small { color: #9a6c20; font-size: 9px; }
+.staff-closed-list-heading { margin: 18px 0 8px; color: var(--staff-ink); font-size: 13px; font-weight: 700; }
+.staff-recurring-slots-panel { grid-column: 1 / -1; }
+.staff-recurring-slot-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+.staff-recurring-slot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px; border: 1px solid var(--staff-line); border-radius: 8px; background: #fff; }
+.staff-recurring-slot > div { display: grid; gap: 7px; }
+.staff-recurring-slot > div > strong { color: var(--staff-ink); font-size: 13px; }
+.staff-recurring-slot-status { width: fit-content; padding: 4px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+.staff-recurring-slot-status.is-available { color: #087f65; background: #e5f5ef; }
+.staff-recurring-slot-status.is-unavailable { color: #9c4a4a; background: #faecec; }
+.staff-recurring-slot .staff-button { flex: 0 0 auto; }
 .staff-checkbox-label { display: flex !important; align-items: center; min-height: 35px; }
 .staff-weekday-picker { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 8px; margin: 12px 0; }
 .staff-weekday-picker button { min-height: 39px; border: 1px solid var(--staff-line); border-radius: 6px; color: #64788a; background: #fff; font-size: 11px; font-weight: 700; }
@@ -206,9 +216,90 @@
 .staff-doctor-avatar { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 9px; color: #34789b; background: #edf6fa; }
 .staff-doctor-card h2 { margin-top: 14px; overflow-wrap: anywhere; color: var(--staff-ink); font-size: 14px; }
 .staff-doctor-specialty { margin-top: 4px; color: #4c809c; font-size: 10px; }
-.staff-doctor-days { display: grid; gap: 5px; margin-top: 15px; padding-top: 12px; border-top: 1px solid #edf0f3; }
-.staff-doctor-days span { color: var(--staff-muted); font-size: 9px; }
-.staff-doctor-days strong { color: var(--staff-ink); font-size: 10px; }
+.staff-doctor-card.is-editing { border-color: #9dc9e2; box-shadow: 0 0 0 2px rgba(20,118,184,.08); }
+.staff-week-overview { display: grid; gap: 5px; margin: 15px 0; padding-top: 12px; border-top: 1px solid #edf0f3; }
+.staff-week-overview-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.staff-week-overview-row strong { color: var(--staff-ink); font-size: 9px; font-weight: 650; }
+.staff-week-overview-row span { overflow: hidden; color: #64788a; font-size: 9px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.staff-week-overview-row.is-unavailable span { color: #99a4ae; }
+.staff-manage-availability { width: 100%; margin-top: 3px; }
+
+.staff-availability-editor { display: grid; gap: 0; margin-top: 18px; padding: 22px; border-color: #dce7ef; box-shadow: 0 5px 18px rgba(24,52,74,.045); }
+.staff-availability-editor-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-bottom: 17px; border-bottom: 1px solid #edf1f4; }
+.staff-availability-editor-header h2 { margin: 0; color: var(--staff-ink); font-size: 18px; letter-spacing: -.25px; }
+.staff-availability-editor-header p:last-child { margin-top: 6px; color: var(--staff-muted); font-size: 10px; line-height: 1.5; }
+.staff-editor-header-actions { display: flex; align-items: center; gap: 10px; }
+.staff-editor-header-actions .staff-icon-button { display: grid; width: 32px; height: 32px; place-items: center; border: 1px solid var(--staff-line); border-radius: 7px; color: #64788a; background: #fff; }
+.staff-editor-state-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; color: var(--staff-muted); font-size: 10px; }
+.staff-draft-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.staff-draft-state.is-saved { color: #318064; }
+.staff-draft-state.is-unsaved { color: #a36d17; }
+.staff-availability-section { padding: 16px 0; border-top: 1px solid #edf1f4; }
+.staff-availability-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.staff-availability-section-heading h3 { margin: 0; color: var(--staff-ink); font-size: 12px; font-weight: 700; }
+.staff-availability-section-heading p { margin-top: 4px; color: var(--staff-muted); font-size: 9px; line-height: 1.5; }
+.staff-day-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; }
+.staff-day-shortcuts button { min-height: 28px; padding: 0 9px; border: 1px solid #dce5ec; border-radius: 6px; color: #42637c; background: #fff; font-size: 9px; font-weight: 650; }
+.staff-day-shortcuts button:hover:not(:disabled) { border-color: #a9cfe3; color: var(--staff-blue); background: #f5fbff; }
+.staff-day-shortcuts button:disabled { cursor: not-allowed; opacity: .55; }
+.staff-day-shortcuts button:focus-visible, .staff-day-chip:focus-visible { outline: 2px solid #68b8e8; outline-offset: 2px; }
+.staff-day-picker { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 8px; margin-top: 13px; }
+.staff-day-chip-wrap { position: relative; min-width: 0; }
+.staff-day-chip { position: relative; display: grid; min-width: 0; min-height: 69px; align-content: center; gap: 7px; padding: 10px 8px; border: 1px solid #dfe7ed; border-radius: 8px; color: var(--staff-ink); background: #fff; text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+.staff-day-chip-wrap > .staff-day-chip { width: 100%; padding-right: 28px; }
+.staff-day-chip:hover:not(:disabled) { border-color: #9cc6dd; background: #f9fcfe; }
+.staff-day-chip.is-selected { border-color: var(--staff-blue); background: #f0f8fd; box-shadow: 0 0 0 2px rgba(20,118,184,.1); }
+.staff-day-chip.is-unavailable:not(.is-selected) { background: #fafbfc; }
+.staff-day-chip:disabled { cursor: wait; opacity: .65; }
+.staff-day-chip-title { color: #344e63; font-size: 9px; font-weight: 700; }
+.staff-day-chip-status { overflow: hidden; color: #35765d; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
+.staff-day-chip.is-unavailable .staff-day-chip-status { color: #8794a0; }
+.staff-day-chip.is-selected .staff-day-chip-status { color: #276d99; }
+.staff-day-chip-check { position: absolute; top: 6px; right: 24px; color: var(--staff-blue); }
+.staff-weekday-unavailable { position: absolute; top: 4px; right: 4px; display: grid; width: 19px; height: 19px; place-items: center; padding: 0; border: 1px solid #ead5d5; border-radius: 5px; color: #a35b5b; background: #fff; cursor: pointer; }
+.staff-weekday-unavailable:hover:not(:disabled) { border-color: #d8b2b2; color: #873d3d; background: #fff7f7; }
+.staff-weekday-unavailable:focus-visible { outline: 2px solid #d9a2a2; outline-offset: 2px; }
+.staff-weekday-unavailable:disabled { cursor: wait; opacity: .55; }
+.staff-selection-hint { min-height: 14px; margin-top: 8px; color: #8493a0; font-size: 9px; }
+.staff-availability-editor-grid { display: grid; grid-template-columns: minmax(0,1fr); padding: 16px 0; border-top: 1px solid #edf1f4; }
+.staff-hours-editor-card { display: grid; align-content: start; gap: 15px; padding: 16px; border: 1px solid #e3eaf0; border-radius: 9px; background: #fbfdfe; }
+.staff-hours-editor-card > .staff-availability-section-heading > svg { flex: 0 0 auto; color: #5689a8; }
+.staff-hours-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.staff-hours-actions .staff-button { min-height: 36px; }
+.staff-time-inputs { display: grid; grid-template-columns: 1fr 24px 1fr; align-items: end; gap: 8px; }
+.staff-time-inputs label { display: grid; gap: 6px; color: #536b7e; font-size: 9px; font-weight: 650; }
+.staff-time-inputs input { width: 100%; min-height: 38px; padding: 0 10px; border: 1px solid #dce5ec; border-radius: 6px; color: var(--staff-ink); background: #fff; font: inherit; font-size: 11px; }
+.staff-time-inputs input:focus-visible { border-color: #72b6db; outline: 2px solid rgba(20,118,184,.18); }
+.staff-time-separator { padding-bottom: 12px; color: #8997a3; font-size: 9px; text-align: center; }
+.staff-availability-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding-top: 15px; border-top: 1px solid #edf1f4; }
+.staff-availability-footer p { max-width: 560px; color: var(--staff-muted); font-size: 9px; line-height: 1.5; }
+.staff-availability-footer > div { display: flex; flex: 0 0 auto; gap: 8px; }
+.staff-availability-footer .staff-button { min-height: 36px; }
+.staff-availability-editor .staff-feedback { margin: 0 0 12px; }
+.staff-unavailable-dates-panel { display: grid; gap: 14px; margin-top: 14px; padding: 22px; border-color: #dce7ef; }
+.staff-unavailable-dates-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid #edf1f4; }
+.staff-unavailable-dates-header h2 { margin: 0; color: var(--staff-ink); font-size: 17px; }
+.staff-unavailable-dates-header p:last-child { margin-top: 5px; color: var(--staff-muted); font-size: 10px; line-height: 1.5; }
+.staff-date-exception-icon { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; border-radius: 9px; color: #39799a; background: #eef6fa; }
+.staff-date-preservation-note { padding: 10px 12px; border: 1px solid #e2ebf1; border-radius: 7px; color: #627789; background: #f8fbfd; font-size: 9px; line-height: 1.5; }
+.staff-date-block-form { display: flex; align-items: flex-end; gap: 10px; }
+.staff-date-block-form label { display: grid; width: min(100%,320px); gap: 6px; color: #536b7e; font-size: 10px; font-weight: 650; }
+.staff-date-block-form input { min-height: 38px; padding: 0 10px; border: 1px solid #dce5ec; border-radius: 6px; color: var(--staff-ink); background: #fff; font: inherit; font-size: 11px; }
+.staff-date-block-form input:focus-visible { border-color: #72b6db; outline: 2px solid rgba(20,118,184,.18); }
+.staff-date-block-form .staff-button { min-height: 38px; }
+.staff-date-error-row { display: flex; align-items: center; gap: 10px; }
+.staff-date-error-row .staff-feedback { flex: 1; margin: 0; }
+.staff-unavailable-date-list-heading { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
+.staff-unavailable-date-list-heading h3 { margin: 0; color: var(--staff-ink); font-size: 12px; }
+.staff-unavailable-date-list-heading > span { display: grid; min-width: 21px; height: 21px; place-items: center; padding: 0 6px; border-radius: 12px; color: #5c7182; background: #edf2f5; font-size: 9px; font-weight: 700; }
+.staff-date-list-state { display: flex; min-height: 42px; align-items: center; gap: 9px; color: #748494; font-size: 10px; }
+.staff-unavailable-date-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.staff-unavailable-date-list li { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 12px; border: 1px solid #e4eaf0; border-radius: 7px; background: #fff; }
+.staff-unavailable-date-list li > div { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.staff-unavailable-date-list li strong { color: var(--staff-ink); font-size: 10px; }
+.staff-date-unavailable-badge { padding: 4px 8px; border-radius: 14px; color: #9b4949; background: #fbefef; font-size: 8px; font-weight: 700; }
+.staff-date-restore-button { min-height: 32px; padding: 0 10px; white-space: nowrap; }
+.staff-date-block-form .staff-button:focus-visible, .staff-date-restore-button:focus-visible, .staff-date-error-row .staff-button:focus-visible { outline: 2px solid #68b8e8; outline-offset: 2px; }
 
 .staff-permission-panel { display: flex; align-items: flex-start; gap: 14px; padding: 20px; border-color: #dae6ee; background: #fbfdff; }
 .staff-permission-icon { display: grid; width: 42px; height: 42px; flex: 0 0 auto; place-items: center; border-radius: 10px; color: #2675a3; background: #eaf4f9; }
@@ -223,6 +314,15 @@
 .staff-status-pill { padding: 5px 9px; border-radius: 20px; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .staff-status-pill.is-active { color: #18734d; background: #e8f6ee; }
 .staff-status-pill.is-inactive { color: #7b8793; background: #edf0f2; }
+.staff-service-action-button { display: inline-flex; min-height: 36px; align-items: center; justify-content: center; gap: 7px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; font: inherit; font-size: 10px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: color .15s ease, background .15s ease, border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.staff-service-action-button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 3px 9px rgba(29,52,72,.1); }
+.staff-service-action-button:active:not(:disabled) { transform: translateY(0); box-shadow: none; }
+.staff-service-action-button.is-disable { border-color: #e7bcbc; color: #a83e42; background: #fff; }
+.staff-service-action-button.is-disable:hover:not(:disabled) { border-color: #d99a9a; color: #8f3035; background: #fff6f6; }
+.staff-service-action-button.is-enable { border-color: var(--staff-blue); color: #fff; background: var(--staff-blue); }
+.staff-service-action-button.is-enable:hover:not(:disabled) { border-color: #0e639d; background: #0e639d; }
+.staff-service-action-button:disabled { cursor: wait; opacity: .64; box-shadow: none; transform: none; }
+.staff-service-action-button .staff-spinner { width: 13px; height: 13px; border-width: 2px; border-color: rgba(20,118,184,.22); border-top-color: currentColor; }
 @media (max-width: 620px) { .staff-service-row, .staff-service-actions { align-items: flex-start; flex-direction: column; } }
 .staff-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
@@ -230,6 +330,7 @@
   .staff-content { padding-right: 22px; padding-left: 22px; }
   .staff-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .staff-doctor-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .staff-day-picker { grid-template-columns: repeat(4,minmax(0,1fr)); }
   .staff-topbar { gap: 12px; padding: 0 20px; }
 }
 @media (max-width: 760px) {
@@ -257,7 +358,15 @@
   .staff-schedule-grid { grid-template-columns: 1fr; }
   .staff-hours-card { grid-row: auto; }
   .staff-closed-dates { grid-column: auto; }
+  .staff-recurring-slots-panel { grid-column: auto; }
+  .staff-recurring-slot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .staff-request-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .staff-availability-editor-grid { grid-template-columns: minmax(0,1fr); }
+  .staff-availability-footer { align-items: flex-start; flex-direction: column; }
+  .staff-date-block-form { align-items: stretch; flex-direction: column; }
+  .staff-date-block-form label { width: 100%; }
+  .staff-recurring-slot-grid { grid-template-columns: 1fr; }
+  .staff-recurring-slot { align-items: flex-start; flex-direction: column; }
 }
 @media (max-width: 480px) {
   .staff-stats { gap: 8px; }
@@ -274,5 +383,19 @@
   .staff-request-grid { grid-template-columns: 1fr; }
   .staff-weekday-picker { gap: 4px; }
   .staff-weekday-picker button { font-size: 9px; }
+  .staff-availability-editor { padding: 15px 12px; }
+  .staff-unavailable-dates-panel { padding: 15px 12px; }
+  .staff-unavailable-dates-header h2 { font-size: 15px; }
+  .staff-unavailable-date-list li { align-items: flex-start; flex-direction: column; }
+  .staff-date-restore-button { width: 100%; }
+  .staff-availability-editor-header { gap: 10px; }
+  .staff-availability-editor-header h2 { font-size: 15px; }
+  .staff-editor-header-actions { gap: 5px; }
+  .staff-day-picker { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
+  .staff-day-chip { min-height: 58px; }
+  .staff-availability-section-heading { align-items: flex-start; flex-direction: column; }
+  .staff-day-shortcuts { width: 100%; }
+  .staff-availability-footer > div { width: 100%; }
+  .staff-availability-footer .staff-button { flex: 1; padding: 0 8px; font-size: 9px; }
   .staff-branch-chip { max-width: 125px; font-size: 9px; }
 }

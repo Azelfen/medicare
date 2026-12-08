@@ -1,5 +1,5 @@
 import { FirebaseError } from 'firebase/app';
-import { collection, deleteField, doc, FieldPath, getDoc, getDocs, query, runTransaction, serverTimestamp, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { collection, deleteField, doc, FieldPath, getDoc, getDocs, query, runTransaction, serverTimestamp, Timestamp, where, writeBatch } from 'firebase/firestore';
 import type { DocumentData } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { ApiError } from './api';
@@ -15,7 +15,7 @@ import {
 } from './ReservationLedger';
 import { fetchSchedule, fetchSlots, slotKeyOf } from './ScheduleStore';
 import { fetchServiceAssignmentForBooking } from './ServiceStore';
-import { doctorCanCoverReservation, fetchDoctorsForBranch } from './doctorstorage';
+import { doctorCanCoverReservation, doctorUnavailableDateRef, fetchDoctorsForBranch } from './doctorstorage';
 import type { Doctor } from './doctorstorage';
 import {
   bookingDateError,
@@ -437,7 +437,7 @@ export async function createAppointment(request: NewAppointment) {
   throw new ApiError('Booking failed. Please try again.', 500);
 }
 
-function patientScheduleFromData(data: DocumentData | undefined) {
+function patientScheduleFromData(data: DocumentData | undefined, branchData?: DocumentData) {
   const schedule = {
     open: typeof data?.open === 'string' ? data.open : '',
     close: typeof data?.close === 'string' ? data.close : '',
@@ -447,6 +447,7 @@ function patientScheduleFromData(data: DocumentData | undefined) {
         ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].includes(day))
       : [],
     blockedSlots: Array.isArray(data?.blockedSlots) ? data.blockedSlots as string[] : [],
+    unavailableSlots: Array.isArray(branchData?.unavailableSlots) ? branchData.unavailableSlots as string[] : [],
     closedDates: Array.isArray(data?.closedDates) ? data.closedDates as { dateKey: string; reason: string }[] : [],
     hoursConfigured: false
   };
@@ -492,7 +493,6 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
 
   const serviceAssignment = await fetchServiceAssignmentForBooking(request.serviceId, request.branchId);
   if (!serviceAssignment?.enabled) throw new ApiError('This service is not available at the selected branch.', 409);
-  const actor = await prepareActivityActor('patient');
   const branchRef = doc(db, 'branches', request.branchId);
   const scheduleRef = doc(db, 'schedules', request.branchId);
   const serviceRef = doc(db, 'services', request.serviceId);
@@ -529,16 +529,17 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
   for (const candidate of doctorsWhoCanWork) {
     const appointmentRef = previousRef ?? doc(collection(db, 'appointments'));
     const changeRef = previousRef ? doc(collection(db, 'appointments', appointmentRef.id, 'changes')) : null;
-    const activityRef = doc(collection(db, 'activityLogs'));
     const doctorRef = doc(db, 'doctors', candidate.id);
+    const unavailableDateRef = doctorUnavailableDateRef(candidate.id, request.branchId, request.dateKey);
     try {
       const result = await runTransaction(db, async transaction => {
-        const [branchSnapshot, scheduleSnapshot, serviceSnapshot, assignmentSnapshot, doctorSnapshot, ledgerSnapshot, currentAppointment, oldLedgerSnapshot] = await Promise.all([
+        const [branchSnapshot, scheduleSnapshot, serviceSnapshot, assignmentSnapshot, doctorSnapshot, unavailableDateSnapshot, ledgerSnapshot, currentAppointment, oldLedgerSnapshot] = await Promise.all([
           transaction.get(branchRef),
           transaction.get(scheduleRef),
           transaction.get(serviceRef),
           transaction.get(assignmentRef),
           transaction.get(doctorRef),
+          transaction.get(unavailableDateRef),
           transaction.get(ledgerRef),
           previousRef ? transaction.get(previousRef) : Promise.resolve(null),
           previousLedgerRef && previousLedgerRef.path !== ledgerRef.path ? transaction.get(previousLedgerRef) : Promise.resolve(null)
@@ -546,7 +547,7 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
         if (!branchSnapshot.exists() || branchSnapshot.data().active !== true) throw new Error('This branch is not accepting bookings.');
         if (!scheduleSnapshot.exists()) throw new Error('This branch has no explicitly configured operating hours.');
         const scheduleData = scheduleSnapshot.data();
-        const schedule = patientScheduleFromData(scheduleData);
+        const schedule = patientScheduleFromData(scheduleData, branchSnapshot.data());
         if (!schedule.hoursConfigured) throw new Error('This branch has no explicitly configured operating hours.');
         if (!isOperatingDay(request.dateKey, schedule.operatingDays)) throw new Error('This branch is regularly closed on the selected day. Choose another date.');
         if (legacyDateIsBlocked(scheduleData, request.dateKey)) throw new Error('This branch has legacy closure data that must be reviewed before online booking can resume.');
@@ -563,6 +564,7 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
         }
         if (!doctorSnapshot.exists()) throw new Error('The selected doctor is no longer available.');
         const doctorData = doctorSnapshot.data();
+        if (unavailableDateSnapshot.exists()) throw new Error('The selected doctor is unavailable on this date. Choose another doctor or date.');
         if (!doctorCanCoverReservation({ ...candidate, ...doctorData, id: candidate.id, availabilityWindows: doctorData.availabilityWindows }, request.branchId, request.dateKey, start, durationMinutes)) {
           throw new Error('The selected doctor is not available for the full service duration.');
         }
@@ -574,7 +576,8 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
         const ledger = ledgerFromSnapshot(request.branchId, request.dateKey, ledgerSnapshot.exists() ? ledgerSnapshot.data() : undefined, schedule);
         if (ledger.isClosed) throw new Error('This date is closed. Choose another date.');
         const intervals = reservationIntervals(request.dateKey, start, durationMinutes);
-        if (intervals.some(interval => schedule.blockedSlots.includes(`${request.dateKey}|${displaySlot(interval.time)}`)
+        if (intervals.some(interval => schedule.unavailableSlots.includes(slotKeyOf(displaySlot(interval.time)))
+          || schedule.blockedSlots.includes(`${request.dateKey}|${displaySlot(interval.time)}`)
           || ledger.blockedIntervals[slotKeyOf(displaySlot(interval.time))] === true)) {
           throw new Error('This service overlaps a blocked time. Choose another time.');
         }
@@ -647,7 +650,6 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
           doctorPreference: assignedPreference,
           preferredDoctorId: request.preferredDoctorId,
           reservationIntervalKeys: intervals.map(interval => reservationLedgerKey(candidate.id, interval.time)),
-          lastActivityId: activityRef.id,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
         };
@@ -671,7 +673,6 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
             reservationIntervalKeys: appointmentData.reservationIntervalKeys,
             rescheduleReason: request.rescheduleReason?.trim() ?? '',
             lastChangeId: changeRef!.id,
-            lastActivityId: activityRef.id,
             updatedAt: serverTimestamp()
           });
           transaction.set(changeRef!, {
@@ -685,11 +686,6 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
           transaction.set(appointmentRef, appointmentData);
         }
         transaction.set(ledgerRef, { ...nextLedger, lastMutation: mutation });
-        transaction.set(activityRef, activityRecord(
-          actor,
-          previousRef ? 'appointment.rescheduled' : 'appointment.created',
-          'appointment', reference, 'Appointment', request.branchId, branchSnapshot.data().name
-        ));
           return { ...appointmentData, createdAt: Date.now(), reference, rescheduleReason: '', rescheduledFrom: '' } as Appointment;
       });
       return result;
@@ -719,7 +715,6 @@ export async function requestAppointmentChange(
 ): Promise<string> {
   const user = requireUser();
   if (!request.reason.trim()) throw new ApiError('A reason is required for this request.', 400);
-  const actor = await prepareActivityActor('patient');
   if (request.kind === 'reschedule') {
     const dateError = bookingDateError(request.dateKey);
     if (dateError) throw new ApiError(dateError, 400);
@@ -727,7 +722,6 @@ export async function requestAppointmentChange(
   }
   const appointmentRef = doc(db, 'appointments', reference);
   const changeRef = doc(collection(db, 'appointments', reference, 'changes'));
-  const activityRef = doc(collection(db, 'activityLogs'));
   await runTransaction(db, async transaction => {
     const snapshot = await transaction.get(appointmentRef);
     if (!snapshot.exists() || snapshot.data().uid !== user.uid) throw new ApiError('Appointment not found.', 404);
@@ -742,16 +736,7 @@ export async function requestAppointmentChange(
         preferredSlot: displaySlot(parseAppointmentStart(request.slot)!), preferredDoctorId: request.preferredDoctorId, createdAt: serverTimestamp() }
       : { kind: 'cancellation', status: 'pending', branchId: data.branchId, reason: request.reason.trim(), createdAt: serverTimestamp() };
     transaction.set(changeRef, changeData);
-    transaction.update(appointmentRef, {
-      pendingChangeId: changeRef.id,
-      lastActivityId: activityRef.id,
-      updatedAt: serverTimestamp()
-    });
-    transaction.set(activityRef, activityRecord(
-      actor,
-      request.kind === 'cancellation' ? 'appointment.cancellationRequested' : 'appointment.rescheduleRequested',
-      'appointment', reference, 'Appointment', data.branchId, data.branchName
-    ));
+    transaction.update(appointmentRef, { pendingChangeId: changeRef.id, updatedAt: serverTimestamp() });
   });
   return changeRef.id;
 }
@@ -855,7 +840,7 @@ export async function decideStaffAppointmentChange(
         throw new ApiError('The appointment reservation does not match its scheduled time.', 409);
       }
       const ledger = ledgerFromSnapshot(branchId, before.dateKey as string, ledgerSnapshot.data(), {
-        open: '', close: '', duration: 60, operatingDays: [], blockedSlots: [], closedDates: [], hoursConfigured: false
+        open: '', close: '', duration: 60, operatingDays: [], blockedSlots: [], unavailableSlots: [], closedDates: [], hoursConfigured: false
       });
       const released = releaseLedgerIntervals(ledger, before.doctorId, before.startTime, duration, reference);
       transaction.set(ledgerRef, { ...released, lastMutation: { kind: 'staffChangeRelease', key: keys[0], keys, reference, changeId } });
@@ -940,9 +925,9 @@ export async function decideStaffAppointmentChange(
       // and reservation ownership at commit, so concurrent conflicts fail the
       // whole batch without releasing the old reservation.
       const [appointmentSnapshot, changeSnapshot, branchSnapshot, scheduleSnapshot, serviceSnapshot,
-        assignmentSnapshot, doctorSnapshot, oldLedgerSnapshot, targetLedgerSnapshot] = await Promise.all([
+        assignmentSnapshot, doctorSnapshot, unavailableDateSnapshot, oldLedgerSnapshot, targetLedgerSnapshot] = await Promise.all([
         getDoc(appointmentRef), getDoc(changeRef), getDoc(branchRef), getDoc(scheduleRef), getDoc(serviceRef),
-        getDoc(assignmentRef), getDoc(doctorRef), getDoc(oldLedgerRef), oldLedgerRef.path === targetLedgerRef.path
+        getDoc(assignmentRef), getDoc(doctorRef), getDoc(doctorUnavailableDateRef(candidate.id, branchId, dateKey)), getDoc(oldLedgerRef), oldLedgerRef.path === targetLedgerRef.path
           ? Promise.resolve(null) : getDoc(targetLedgerRef)
       ]);
       if (!appointmentSnapshot.exists() || !changeSnapshot.exists() || !branchSnapshot.exists() || !scheduleSnapshot.exists()
@@ -960,6 +945,10 @@ export async function decideStaffAppointmentChange(
       const service = serviceSnapshot.data();
       const assignmentData = assignmentSnapshot.data();
       const doctor = doctorSnapshot.data();
+      if (unavailableDateSnapshot.exists()) {
+        if (changeData.preferredDoctorId) throw new ApiError('The requested doctor is unavailable on that date. The original appointment was not changed.', 409);
+        continue;
+      }
       const configured = isValidOperatingWindow(scheduleData.open, scheduleData.close);
       if (branch.active !== true || !configured) throw new ApiError('This branch is inactive or has no explicitly configured operating hours.', 409);
       if (!isOperatingDay(dateKey, Array.isArray(scheduleData.operatingDays) ? scheduleData.operatingDays : [])) {
@@ -983,10 +972,11 @@ export async function decideStaffAppointmentChange(
       const targetLedgerData = oldLedgerRef.path === targetLedgerRef.path
         ? oldLedgerData
         : targetLedgerSnapshot?.exists() ? targetLedgerSnapshot.data() : undefined;
-      const targetLedger = ledgerFromSnapshot(branchId, dateKey, targetLedgerData, patientScheduleFromData(scheduleData));
+      const targetLedger = ledgerFromSnapshot(branchId, dateKey, targetLedgerData, patientScheduleFromData(scheduleData, branch));
       if (targetLedger.isClosed) throw new ApiError('The requested date is closed.', 409);
       const nextIntervals = reservationIntervals(dateKey, start, duration);
-      if (nextIntervals.some(interval => targetLedger.blockedIntervals[slotKeyOf(displaySlot(interval.time))] === true
+      if (nextIntervals.some(interval => branch.unavailableSlots?.includes(slotKeyOf(displaySlot(interval.time)))
+        || targetLedger.blockedIntervals[slotKeyOf(displaySlot(interval.time))] === true
         || scheduleData.blockedSlots?.includes(`${dateKey}|${displaySlot(interval.time)}`))) {
         throw new ApiError('The requested time overlaps a blocked interval.', 409);
       }
@@ -1077,11 +1067,9 @@ export async function cancelAppointment(reference: string) {
 }
 
 async function cancelAppointmentAtomically(reference: string, expectedBranchId?: string, expectedUid?: string, requestedOnly = false): Promise<Appointment> {
-  const actor = expectedUid
-    ? await prepareActivityActor('patient')
-    : await prepareActivityActor('staff', expectedBranchId);
+  const actor = expectedUid ? null : await prepareActivityActor('staff', expectedBranchId);
   const appointmentRef = doc(db, 'appointments', reference);
-  const activityRef = doc(collection(db, 'activityLogs'));
+  const activityRef = actor ? doc(collection(db, 'activityLogs')) : null;
   const cancelled = await runTransaction(db, async transaction => {
     const snapshot = await transaction.get(appointmentRef);
     if (!snapshot.exists()) throw new ApiError('Appointment not found.', 404);
@@ -1099,7 +1087,7 @@ async function cancelAppointmentAtomically(reference: string, expectedBranchId?:
       const ledgerSnapshot = await transaction.get(ledgerRef);
       if (!ledgerSnapshot.exists()) throw new ApiError('The appointment reservation ledger could not be verified.', 409);
       const ledger = ledgerFromSnapshot(data.branchId as string, data.dateKey as string, ledgerSnapshot.data(), {
-        open: '', close: '', duration: 60, operatingDays: [], blockedSlots: [], closedDates: [], hoursConfigured: false
+        open: '', close: '', duration: 60, operatingDays: [], blockedSlots: [], unavailableSlots: [], closedDates: [], hoursConfigured: false
       });
       const duration = Number(data.durationMinutes);
       const expectedKeys = reservationIntervals(data.dateKey as string, data.startTime, duration)
@@ -1130,11 +1118,15 @@ async function cancelAppointmentAtomically(reference: string, expectedBranchId?:
       transaction.delete(slotRef);
     }
     transaction.update(appointmentRef, {
-      status: 'Cancelled', lastActivityId: activityRef.id, updatedAt: serverTimestamp()
+      status: 'Cancelled',
+      ...(activityRef ? { lastActivityId: activityRef.id } : {}),
+      updatedAt: serverTimestamp()
     });
-    transaction.set(activityRef, activityRecord(
-      actor, 'appointment.cancelled', 'appointment', reference, 'Appointment', data.branchId, data.branchName
-    ));
+    if (activityRef && actor) {
+      transaction.set(activityRef, activityRecord(
+        actor, 'appointment.cancelled', 'appointment', reference, 'Appointment', data.branchId, data.branchName
+      ));
+    }
     return toAppointment(snapshot.id, data);
   });
   return { ...cancelled, status: 'Cancelled' } as Appointment;

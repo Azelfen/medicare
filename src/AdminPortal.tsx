@@ -13,7 +13,6 @@ import {
   LogOut,
   Plus,
   Stethoscope,
-  UserRound,
   UsersRound
 } from 'lucide-react';
 import { useAuth } from './AuthContext';
@@ -36,7 +35,6 @@ const sections = [
   { label: 'Services', icon: ClipboardList },
   { label: 'Appointments', icon: CalendarDays },
   { label: 'Schedules', icon: CalendarClock },
-  { label: 'Patients', icon: UserRound },
   { label: 'Reports', icon: ChartNoAxesCombined },
   { label: 'Activity Logs', icon: Activity }
 ];
@@ -49,7 +47,6 @@ const sectionSubtitle: Record<string, string> = {
   Services: 'Manage clinic services and branch availability',
   Appointments: 'View appointments across all clinic branches',
   Schedules: 'Manage branch operating hours and closures',
-  Patients: 'Review registered patient information',
   Reports: 'Review appointment activity and trends',
   'Activity Logs': 'Review recent system activity across branches'
 };
@@ -156,12 +153,7 @@ export function AdminPortal() {
           : activeSection === 'Services' ? <AdminServiceManagement />
           : activeSection === 'Reports' ? <AdminReports />
           : activeSection === 'Activity Logs' ? <AdminActivityLogs />
-          : <section className="admin-module-pending" aria-live="polite">
-              <p className="admin-eyebrow">ADMIN PORTAL</p>
-              <h1>{activeSection}</h1>
-              <p>This module is scheduled for a later implementation stage. The System Dashboard is available now.</p>
-              <button type="button" className="admin-primary-button" onClick={() => setActiveSection('Dashboard')}>Return to Dashboard</button>
-            </section>}
+          : <AdminDashboard />}
       </main>
     </div>
   </div>;

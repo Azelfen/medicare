@@ -38,7 +38,7 @@ export interface AdminActivityInput {
   branchName?: string | null;
 }
 
-export type ActivityActorRole = 'admin' | 'staff' | 'patient';
+export type ActivityActorRole = 'admin' | 'staff';
 
 export interface ActivityActor {
   actorUid: string;
@@ -47,33 +47,27 @@ export interface ActivityActor {
 }
 
 /**
- * Resolves the signed-in actor before starting a source transaction. Rules
- * revalidate the role, branch, and source operation at commit time. Patient
- * names are deliberately omitted from activity records.
+ * Resolves the signed-in Staff actor before starting a source transaction.
+ * Rules revalidate the role, branch, and source operation at commit time.
  */
-export async function prepareActivityActor(role: 'patient' | 'staff', branchId?: string): Promise<ActivityActor> {
+export async function prepareActivityActor(role: 'staff', branchId?: string): Promise<ActivityActor> {
   const currentUser = auth.currentUser;
   if (!currentUser) throw new Error('Sign in before recording this activity.');
 
   const profileSnapshot = await getDoc(doc(db, 'users', currentUser.uid));
   const profile = profileSnapshot.data();
   if (!profileSnapshot.exists() || profile?.role !== role) {
-    throw new Error(`A valid ${role === 'staff' ? 'Staff' : 'Patient'} profile is required.`);
+    throw new Error('A valid Staff profile is required.');
   }
 
-  if (role === 'staff') {
-    if (profile.active !== true || profile.provisioningStatus !== 'complete'
-      || typeof profile.branchId !== 'string' || profile.branchId !== branchId) {
-      throw new Error('Your active Staff profile must be assigned to this branch.');
-    }
-    if (typeof profile.name !== 'string' || !profile.name.trim()) {
-      throw new Error('A complete Staff profile is required to record this activity.');
-    }
-    return { actorUid: currentUser.uid, actorName: profile.name, actorRole: 'staff' };
+  if (profile.active !== true || profile.provisioningStatus !== 'complete'
+    || typeof profile.branchId !== 'string' || profile.branchId !== branchId) {
+    throw new Error('Your active Staff profile must be assigned to this branch.');
   }
-
-  // The stable generic label avoids copying patient identity into audit logs.
-  return { actorUid: currentUser.uid, actorName: 'Patient', actorRole: 'patient' };
+  if (typeof profile.name !== 'string' || !profile.name.trim()) {
+    throw new Error('A complete Staff profile is required to record this activity.');
+  }
+  return { actorUid: currentUser.uid, actorName: profile.name, actorRole: 'staff' };
 }
 
 export function activityRecord(
@@ -162,7 +156,8 @@ export async function commitBranchActivity(
   const branchRef = doc(db, 'branches', branchId);
   const batch = writeBatch(db);
 
-  batch.set(branchRef, { ...branch, lastActivityId: activity.activityId });
+  // Merge preserves branch-level recurring availability when Admin edits branch details.
+  batch.set(branchRef, { ...branch, lastActivityId: activity.activityId }, { merge: true });
   batch.set(activity.activityRef, activity.record);
 
   await batch.commit();

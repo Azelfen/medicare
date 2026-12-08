@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { deepStrictEqual } from 'node:assert/strict';
 import { deleteApp, initializeApp as initializeClientApp } from 'firebase/app';
 import {
   connectAuthEmulator,
@@ -29,7 +30,7 @@ import {
 } from 'firebase/firestore';
 import { initializeApp as initializeAdminApp } from 'firebase-admin/app';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
-import { getFirestore as getAdminFirestore, Timestamp as AdminTimestamp } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore as getAdminFirestore, Timestamp as AdminTimestamp } from 'firebase-admin/firestore';
 
 const projectId = 'demo-medicare';
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -51,7 +52,7 @@ const nonce = randomUUID().replaceAll('-', '').slice(0, 12);
 const ids = {
   branches: { one: `rule-test-${nonce}-branch-one`, two: `rule-test-${nonce}-branch-two`, closed: `rule-test-${nonce}-branch-closed` },
   doctors: { one: `rule-test-${nonce}-doctor-one`, two: `rule-test-${nonce}-doctor-two` },
-  services: { active: `rule-test-${nonce}-service-active`, inactive: `rule-test-${nonce}-service-inactive`, paused: `rule-test-${nonce}-service-paused` },
+  services: { active: `rule-test-${nonce}-service-active`, inactive: `rule-test-${nonce}-service-inactive`, paused: `rule-test-${nonce}-service-paused`, additional: `rule-test-${nonce}-service-additional` },
   ledgers: { open: `rule-test-${nonce}-branch-one__2099-04-08`, occupied: `rule-test-${nonce}-branch-one__2099-04-09` },
   users: { admin: `rule-test-${nonce}-admin`, patient: `rule-test-${nonce}-patient`, registering: `rule-test-${nonce}-registering`, staff: `rule-test-${nonce}-staff`, inactive: `rule-test-${nonce}-inactive`, pending: `rule-test-${nonce}-pending`, incomplete: `rule-test-${nonce}-incomplete`, invalidBranch: `rule-test-${nonce}-invalid-branch`, missingBranch: `rule-test-${nonce}-missing-branch`, createdStaff: `rule-test-${nonce}-created-staff`, forgedAdmin: `rule-test-${nonce}-forged-admin` },
   appointments: { requested: `rule-test-${nonce}-requested`, otherBranch: `rule-test-${nonce}-other-branch`, patient: `rule-test-${nonce}-patient-appt`, notMine: `rule-test-${nonce}-not-mine`, cancelRequested: `rule-test-${nonce}-cancel-requested`, cancelUpcoming: `rule-test-${nonce}-cancel-upcoming`, alreadyCancelled: `rule-test-${nonce}-already-cancelled`, adminChange: `rule-test-${nonce}-admin-change` },
@@ -90,6 +91,7 @@ async function seed() {
     adminDb.collection('services').doc(ids.services.active).set({ name: 'Rules Active Service', description: '', durationMinutes: 30, requirements: '', active: true, createdAt: new Date(), updatedAt: new Date() }),
     adminDb.collection('services').doc(ids.services.inactive).set({ name: 'Rules Inactive Service', description: '', durationMinutes: 30, requirements: '', active: false, createdAt: new Date(), updatedAt: new Date() }),
     adminDb.collection('services').doc(ids.services.paused).set({ name: 'Rules Paused Service', description: '', durationMinutes: 45, requirements: '', active: true, createdAt: new Date(), updatedAt: new Date() }),
+    adminDb.collection('services').doc(ids.services.additional).set({ name: 'Rules Additional Active Service', description: '', durationMinutes: 60, requirements: '', active: true, createdAt: new Date(), updatedAt: new Date() }),
   ]);
   await Promise.all([
     adminDb.doc(`services/${ids.services.active}/branches/${ids.branches.one}`).set({ branchId: ids.branches.one, enabled: true, doctorIds: [ids.doctors.one], updatedAt: new Date() }),
@@ -99,6 +101,7 @@ async function seed() {
     adminDb.doc(`services/${ids.services.active}/branchAssignments/${ids.branches.two}`).set({ serviceId: ids.services.active, branchId: ids.branches.two, serviceActive: true, enabled: true, doctorIds: [ids.doctors.two], updatedAt: new Date() }),
     adminDb.doc(`services/${ids.services.inactive}/branchAssignments/${ids.branches.one}`).set({ serviceId: ids.services.inactive, branchId: ids.branches.one, serviceActive: false, enabled: true, doctorIds: [], updatedAt: new Date() }),
     adminDb.doc(`services/${ids.services.paused}/branchAssignments/${ids.branches.one}`).set({ serviceId: ids.services.paused, branchId: ids.branches.one, serviceActive: true, enabled: false, doctorIds: [ids.doctors.one], updatedAt: new Date() }),
+    adminDb.doc(`services/${ids.services.additional}/branchAssignments/${ids.branches.one}`).set({ serviceId: ids.services.additional, branchId: ids.branches.one, serviceActive: true, enabled: true, doctorIds: [ids.doctors.one], updatedAt: new Date() }),
     adminDb.collection('slots').doc(ids.ledgers.occupied).set({ branchId: ids.branches.one, dateKey: '2099-04-09', schemaVersion: 2, reservations: { 'legacy__0900': 'existing-reference' }, blockedIntervals: {}, isClosed: false, closedReason: null, lastMutation: null }),
   ]);
   const emails = {};
@@ -174,12 +177,12 @@ async function expectDenied(label, operation) {
   throw new Error(`Expected permission denied: ${label}; operation was allowed.`);
 }
 
-function patientAppointmentActivity(activityId, action, targetId, branchId = ids.branches.one, branchName = 'Rules Branch One', actorUid = ids.users.patient) {
-  return {
-    actorUid, actorName: 'Patient', actorRole: 'patient', action,
-    targetType: 'appointment', targetId, targetName: 'Appointment', branchId, branchName,
-    createdAt: serverTimestamp(),
-  };
+async function assertNoPatientActivity(reference) {
+  const appointment = await adminDb.doc(`appointments/${reference}`).get();
+  const activity = await adminDb.collection('activityLogs').where('targetId', '==', reference).get();
+  if (appointment.data()?.lastActivityId || !activity.empty) {
+    throw new Error(`Patient appointment ${reference} unexpectedly has an activity event or pointer.`);
+  }
 }
 
 function staffAppointmentActivity(activityId, action, targetId, branchId, branchName, actorUid, actorName = 'Rules staff') {
@@ -328,8 +331,52 @@ async function testPublicAndStaffReads() {
     await expectAllowed('Staff can query doctors within assigned branch', () => getDocs(query(collection(db, 'doctors'), where('branchId', '==', ids.branches.one))));
     const doctorAvailability = { monday: { start: '09:00', end: '13:00' }, tuesday: null, wednesday: null, thursday: null, friday: null, saturday: null, sunday: null };
     const emptyDoctorAvailability = { monday: null, tuesday: null, wednesday: null, thursday: null, friday: null, saturday: null, sunday: null };
-    await expectAllowed('Staff can initialize empty structured doctor availability', () => updateDoc(doc(db, 'doctors', ids.doctors.one), { availabilityWindows: emptyDoctorAvailability }));
-    await expectAllowed('Staff can update one valid weekday window', () => updateDoc(doc(db, 'doctors', ids.doctors.one), new FieldPath('availabilityWindows', 'monday'), doctorAvailability.monday));
+    await expectDenied('Rules reject a nested weekday update before a missing weekly map is initialized', () => updateDoc(
+      doc(db, 'doctors', ids.doctors.one), new FieldPath('availabilityWindows', 'monday'), doctorAvailability.monday
+    ));
+    await expectAllowed('Staff can initialize a missing weekly map and save its first weekday', async () => {
+      const doctorRef = doc(db, 'doctors', ids.doctors.one);
+      await runTransaction(db, async transaction => {
+        const snapshot = await transaction.get(doctorRef);
+        if (!snapshot.exists()) throw new Error('Doctor fixture is missing.');
+        if (!('availabilityWindows' in snapshot.data())) {
+          transaction.update(doctorRef, { availabilityWindows: emptyDoctorAvailability });
+        }
+      });
+      await updateDoc(doctorRef, new FieldPath('availabilityWindows', 'monday'), doctorAvailability.monday);
+      deepStrictEqual((await getDoc(doctorRef)).data().availabilityWindows, {
+        monday: doctorAvailability.monday, tuesday: null, wednesday: null, thursday: null,
+        friday: null, saturday: null, sunday: null,
+      });
+    });
+    await expectAllowed('Staff can update one valid weekday window', () => updateDoc(
+      doc(db, 'doctors', ids.doctors.one), new FieldPath('availabilityWindows', 'tuesday'), { start: '10:00', end: '16:00' }
+    ));
+    await expectAllowed('Staff can save selected weekdays independently without replacing other days', async () => {
+      const doctorRef = doc(db, 'doctors', ids.doctors.one);
+      const weekdayHours = { start: '09:00', end: '17:00' };
+      for (const day of ['monday', 'wednesday', 'friday']) {
+        await updateDoc(doctorRef, new FieldPath('availabilityWindows', day), weekdayHours);
+      }
+      await updateDoc(doctorRef, new FieldPath('availabilityWindows', 'tuesday'), { start: '10:00', end: '16:00' });
+      deepStrictEqual((await getDoc(doctorRef)).data().availabilityWindows.tuesday, { start: '10:00', end: '16:00' });
+      await updateDoc(doctorRef, new FieldPath('availabilityWindows', 'thursday'), { start: '08:00', end: '12:00' });
+      await updateDoc(doctorRef, new FieldPath('availabilityWindows', 'thursday'), null);
+      await updateDoc(doctorRef, new FieldPath('availabilityWindows', 'thursday'), { start: '11:00', end: '15:00' });
+      await updateDoc(doctorRef, new FieldPath('availabilityWindows', 'monday'), null);
+      await updateDoc(doctorRef, new FieldPath('availabilityWindows', 'tuesday'), null);
+      await updateDoc(doctorRef, new FieldPath('availabilityWindows', 'monday'), weekdayHours);
+      const saved = (await getDoc(doctorRef)).data().availabilityWindows;
+      deepStrictEqual(saved, {
+        monday: weekdayHours,
+        tuesday: null,
+        wednesday: weekdayHours,
+        thursday: { start: '11:00', end: '15:00' },
+        friday: weekdayHours,
+        saturday: null,
+        sunday: null,
+      });
+    });
     await expectDenied('Staff availability rejects malformed start times', () => updateDoc(doc(db, 'doctors', ids.doctors.one), new FieldPath('availabilityWindows', 'monday'), { start: '9:00', end: '13:00' }));
     await expectDenied('Staff availability requires end later than start', () => updateDoc(doc(db, 'doctors', ids.doctors.one), new FieldPath('availabilityWindows', 'monday'), { start: '13:00', end: '13:00' }));
     await expectDenied('Staff availability rejects unexpected window fields', () => updateDoc(doc(db, 'doctors', ids.doctors.one), new FieldPath('availabilityWindows', 'monday'), { start: '09:00', end: '13:00', note: 'extra' }));
@@ -337,6 +384,23 @@ async function testPublicAndStaffReads() {
     await expectDenied('Staff cannot change a doctor identity with availability', () => updateDoc(doc(db, 'doctors', ids.doctors.one), { name: 'Changed Doctor', availabilityWindows: doctorAvailability }));
     await expectDenied('Staff cannot update another branch doctor availability', () => updateDoc(doc(db, 'doctors', ids.doctors.two), { availabilityWindows: emptyDoctorAvailability }));
     await expectDenied('Staff cannot add unsupported weekday availability keys', () => updateDoc(doc(db, 'doctors', ids.doctors.one), { availabilityWindows: { ...emptyDoctorAvailability, holiday: { start: '09:00', end: '12:00' } } }));
+    const unavailableDateKey = '2099-05-07';
+    const unavailableDateRef = doc(db, 'doctors', ids.doctors.one, 'branches', ids.branches.one, 'unavailableDates', unavailableDateKey);
+    await expectAllowed('Staff can mark an assigned branch doctor unavailable on a future date', () => setDoc(unavailableDateRef, {
+      branchId: ids.branches.one, dateKey: unavailableDateKey, createdAt: serverTimestamp(),
+    }));
+    await expectAllowed('Staff can list unavailable dates only under its assigned doctor branch path', () => getDocs(collection(db, 'doctors', ids.doctors.one, 'branches', ids.branches.one, 'unavailableDates')));
+    await expectDenied('Staff cannot list unavailable dates for another branch doctor', () => getDocs(collection(db, 'doctors', ids.doctors.two, 'branches', ids.branches.two, 'unavailableDates')));
+    await expectDenied('Staff cannot write an unavailable date under another branch', () => setDoc(
+      doc(db, 'doctors', ids.doctors.two, 'branches', ids.branches.two, 'unavailableDates', unavailableDateKey),
+      { branchId: ids.branches.two, dateKey: unavailableDateKey, createdAt: serverTimestamp() }
+    ));
+    await expectDenied('Staff cannot mark a past date unavailable', () => setDoc(
+      doc(db, 'doctors', ids.doctors.one, 'branches', ids.branches.one, 'unavailableDates', '2000-01-01'),
+      { branchId: ids.branches.one, dateKey: '2000-01-01', createdAt: serverTimestamp() }
+    ));
+    await expectDenied('Staff cannot modify an existing unavailable date', () => updateDoc(unavailableDateRef, { dateKey: '2099-05-08' }));
+    await expectAllowed('Staff can restore availability by removing its branch date block', () => deleteDoc(unavailableDateRef));
     await expectDenied('Staff cannot query doctors across branches', () => getDocs(collection(db, 'doctors')));
     await expectDenied('Staff cannot query doctors for a different branch', () => getDocs(query(collection(db, 'doctors'), where('branchId', '==', ids.branches.two))));
     await expectAllowed('Staff can read assigned branch schedule', () => getDoc(doc(db, 'schedules', ids.branches.one)));
@@ -357,15 +421,28 @@ async function testPublicAndStaffReads() {
     await expectDenied('Staff cannot query another branch service assignment', () => getDocs(query(collection(db, 'services', ids.services.active, 'branches'), where('branchId', '==', ids.branches.two), where('enabled', '==', true))));
     await expectDenied('The legacy branches collection-group query remains denied', () => getDocs(query(collectionGroup(db, 'branches'), where('branchId', '==', ids.branches.one), where('enabled', '==', true))));
     await expectDenied('The legacy branches collection-group query cannot target another branch', () => getDocs(query(collectionGroup(db, 'branches'), where('branchId', '==', ids.branches.two), where('enabled', '==', true))));
-    await expectAllowed('Staff can collection-group query enabled and disabled assignments for its branch', async () => {
-      const result = await Promise.all([true, false].map(enabled => getDocs(query(
+    await expectAllowed('Staff can query active-service assignments for its branch including either availability state', async () => {
+      const result = await getDocs(query(
         collectionGroup(db, 'branchAssignments'), where('branchId', '==', ids.branches.one),
-        where('serviceActive', '==', true), where('enabled', '==', enabled)
-      ))));
-      const paths = result.flatMap(snapshot => snapshot.docs.map(item => item.ref.path)).sort();
-      const expected = [`services/${ids.services.active}/branchAssignments/${ids.branches.one}`, `services/${ids.services.paused}/branchAssignments/${ids.branches.one}`].sort();
+        where('serviceActive', '==', true)
+      ));
+      const paths = result.docs.map(item => item.ref.path).sort();
+      const expected = [
+        `services/${ids.services.active}/branchAssignments/${ids.branches.one}`,
+        `services/${ids.services.paused}/branchAssignments/${ids.branches.one}`,
+        `services/${ids.services.additional}/branchAssignments/${ids.branches.one}`
+      ].sort();
       if (JSON.stringify(paths) !== JSON.stringify(expected)) {
         throw new Error('The Staff collection-group query returned an unassigned or globally inactive service.');
+      }
+      for (const assignment of result.docs) {
+        const serviceReference = assignment.ref.parent.parent;
+        if (!serviceReference) throw new Error('A service assignment is missing its parent service reference.');
+        await expectAllowed(`Staff can read parent definition for ${serviceReference.id}`, () => getDoc(serviceReference));
+      }
+      const enabledStates = new Set(result.docs.map(item => item.data().enabled));
+      if (!enabledStates.has(true) || !enabledStates.has(false)) {
+        throw new Error('Staff must see both enabled and disabled assignments for its branch.');
       }
     });
     await expectDenied('Staff collection-group query cannot target another branch', () => getDocs(query(collectionGroup(db, 'branchAssignments'), where('branchId', '==', ids.branches.two), where('serviceActive', '==', true))));
@@ -380,6 +457,7 @@ async function testPublicAndStaffReads() {
     await expectAllowed('Staff can create date ledger exception and atomically record it', () => writeStaffScheduleException('2099-04-08', 'schedule.blocked', { branchId: ids.branches.one, dateKey: '2099-04-08', schemaVersion: 2, reservations: {}, blockedIntervals: { '1000': true }, isClosed: false, closedReason: null, lastMutation: null }, true));
     await expectAllowed('Staff can close its branch date with an atomic activity record', () => writeStaffScheduleException('2099-04-08', 'schedule.closed', { isClosed: true, closedReason: 'Staff schedule block', lastMutation: null }));
     await expectAllowed('Staff can reopen its branch date with an atomic activity record', () => writeStaffScheduleException('2099-04-08', 'schedule.reopened', { isClosed: false, closedReason: null, lastMutation: null }));
+    await expectAllowed('Staff can unblock its branch time with an atomic activity record', () => writeStaffScheduleException('2099-04-08', 'schedule.unblocked', { blockedIntervals: {}, isClosed: false, closedReason: null, lastMutation: null }));
     const legacyLedgerId = `${ids.branches.one}__2099-04-19`;
     await adminDb.collection('slots').doc(legacyLedgerId).set({
       branchId: ids.branches.one, dateKey: '2099-04-19', schemaVersion: 1, reservations: {},
@@ -465,7 +543,6 @@ async function testPatientAndAdminPermissions() {
     await expectAllowed('Patient can read occupied slots for booking availability', () => getDoc(doc(db, 'slots', `${ids.branches.one}_2099-04-05_0900`)));
 
     const bookingRef = `rule-test-${nonce}-patient-booking`;
-    const bookingActivityId = `rule-test-${nonce}-patient-booking-event`;
     const bookingSlotId = `${ids.branches.one}_2099-04-06_1000`;
     const booking = {
       reference: bookingRef,
@@ -484,16 +561,10 @@ async function testPatientAndAdminPermissions() {
       status: 'Requested',
       durationMinutes: 60,
       reservationIntervalKeys: ['legacy__1000'],
-      lastActivityId: bookingActivityId,
       createdAt: serverTimestamp(),
     };
     const batch = writeBatch(db);
     batch.set(doc(db, 'appointments', bookingRef), booking);
-    batch.set(doc(db, 'activityLogs', bookingActivityId), {
-      actorUid: ids.users.patient, actorName: 'Patient', actorRole: 'patient', action: 'appointment.created',
-      targetType: 'appointment', targetId: bookingRef, targetName: 'Appointment',
-      branchId: ids.branches.one, branchName: 'Rules Branch One', createdAt: serverTimestamp(),
-    });
     batch.set(doc(db, 'slots', bookingSlotId), { branchId: ids.branches.one, dateKey: '2099-04-06', slotKey: '1000', slot: '10:00', reference: bookingRef });
     batch.set(doc(db, 'slots', `${ids.branches.one}__2099-04-06`), {
       branchId: ids.branches.one, dateKey: '2099-04-06', schemaVersion: 2,
@@ -501,6 +572,7 @@ async function testPatientAndAdminPermissions() {
       lastMutation: { kind: 'reserve', key: 'legacy__1000', reference: bookingRef },
     });
     await expectAllowed('Patient can book appointment and create linked slot atomically', () => batch.commit());
+    await assertNoPatientActivity(bookingRef);
 
     await expectDenied('Patient cannot overwrite an existing reservation owner', () => updateDoc(
       doc(db, 'slots', `${ids.branches.one}__2099-04-06`),
@@ -511,44 +583,28 @@ async function testPatientAndAdminPermissions() {
     ));
 
     const rescheduledRef = `${bookingRef}-rescheduled`;
-    const rescheduleActivityId = `rule-test-${nonce}-patient-reschedule-event`;
-    const cancelledActivityId = `rule-test-${nonce}-patient-reschedule-old-event`;
     const rescheduledSlotId = `${ids.branches.one}_2099-04-06_1100`;
-    const rescheduled = { ...booking, reference: rescheduledRef, slot: '11:00', slotKey: '1100', reservationIntervalKeys: ['legacy__1100'], lastActivityId: rescheduleActivityId, rescheduleReason: 'Rules test reschedule', rescheduledFrom: bookingRef };
+    const rescheduled = { ...booking, reference: rescheduledRef, slot: '11:00', slotKey: '1100', reservationIntervalKeys: ['legacy__1100'], rescheduleReason: 'Rules test reschedule', rescheduledFrom: bookingRef };
     const rescheduleBatch = writeBatch(db);
-    rescheduleBatch.update(doc(db, 'appointments', bookingRef), { status: 'Cancelled', lastActivityId: cancelledActivityId, updatedAt: serverTimestamp() });
-    rescheduleBatch.set(doc(db, 'activityLogs', cancelledActivityId), {
-      actorUid: ids.users.patient, actorName: 'Patient', actorRole: 'patient', action: 'appointment.cancelled',
-      targetType: 'appointment', targetId: bookingRef, targetName: 'Appointment',
-      branchId: ids.branches.one, branchName: 'Rules Branch One', createdAt: serverTimestamp(),
-    });
+    rescheduleBatch.update(doc(db, 'appointments', bookingRef), { status: 'Cancelled', updatedAt: serverTimestamp() });
     rescheduleBatch.delete(doc(db, 'slots', bookingSlotId));
     rescheduleBatch.set(doc(db, 'appointments', rescheduledRef), rescheduled);
-    rescheduleBatch.set(doc(db, 'activityLogs', rescheduleActivityId), {
-      actorUid: ids.users.patient, actorName: 'Patient', actorRole: 'patient', action: 'appointment.created',
-      targetType: 'appointment', targetId: rescheduledRef, targetName: 'Appointment',
-      branchId: ids.branches.one, branchName: 'Rules Branch One', createdAt: serverTimestamp(),
-    });
     rescheduleBatch.set(doc(db, 'slots', rescheduledSlotId), { branchId: ids.branches.one, dateKey: '2099-04-06', slotKey: '1100', slot: '11:00', reference: rescheduledRef });
     rescheduleBatch.update(doc(db, 'slots', `${ids.branches.one}__2099-04-06`), {
       reservations: { 'legacy__1100': rescheduledRef },
       lastMutation: { kind: 'move', key: 'legacy__1100', reference: rescheduledRef, previousKey: 'legacy__1000', previousReference: bookingRef },
     });
     await expectAllowed('Patient can reschedule atomically and release previous slot', () => rescheduleBatch.commit());
+    await assertNoPatientActivity(rescheduledRef);
 
     const cancelBatch = writeBatch(db);
-    const cancellationActivityId = `rule-test-${nonce}-patient-final-cancel-event`;
-    cancelBatch.update(doc(db, 'appointments', rescheduledRef), { status: 'Cancelled', lastActivityId: cancellationActivityId, updatedAt: serverTimestamp() });
-    cancelBatch.set(doc(db, 'activityLogs', cancellationActivityId), {
-      actorUid: ids.users.patient, actorName: 'Patient', actorRole: 'patient', action: 'appointment.cancelled',
-      targetType: 'appointment', targetId: rescheduledRef, targetName: 'Appointment',
-      branchId: ids.branches.one, branchName: 'Rules Branch One', createdAt: serverTimestamp(),
-    });
+    cancelBatch.update(doc(db, 'appointments', rescheduledRef), { status: 'Cancelled', updatedAt: serverTimestamp() });
     cancelBatch.delete(doc(db, 'slots', rescheduledSlotId));
     cancelBatch.update(doc(db, 'slots', `${ids.branches.one}__2099-04-06`), {
       reservations: {}, lastMutation: { kind: 'release', key: 'legacy__1100', reference: rescheduledRef },
     });
     await expectAllowed('Patient can cancel and release linked slot atomically', () => cancelBatch.commit());
+    await assertNoPatientActivity(rescheduledRef);
 
     const legacyReference = `rule-test-${nonce}-legacy-cancel`;
     const legacySlotId = `${ids.branches.one}_2099-04-12_1000`;
@@ -572,15 +628,9 @@ async function testPatientAndAdminPermissions() {
     await adminDb.collection('slots').doc(legacySlotId).set({
       branchId: ids.branches.one, dateKey: '2099-04-12', slotKey: '1000', slot: '10:00', reference: legacyReference,
     });
-    const legacyCancelActivityId = `rule-test-${nonce}-legacy-cancel-event`;
     const legacyCancelBatch = writeBatch(db);
     legacyCancelBatch.update(doc(db, 'appointments', legacyReference), {
-      status: 'Cancelled', lastActivityId: legacyCancelActivityId, updatedAt: serverTimestamp(),
-    });
-    legacyCancelBatch.set(doc(db, 'activityLogs', legacyCancelActivityId), {
-      actorUid: ids.users.patient, actorName: 'Patient', actorRole: 'patient', action: 'appointment.cancelled',
-      targetType: 'appointment', targetId: legacyReference, targetName: 'Appointment',
-      branchId: ids.branches.one, branchName: 'Rules Branch One', createdAt: serverTimestamp(),
+      status: 'Cancelled', updatedAt: serverTimestamp(),
     });
     legacyCancelBatch.delete(doc(db, 'slots', legacySlotId));
     await expectAllowed('Patient can cancel a legacy appointment without a reservation ledger', () => legacyCancelBatch.commit());
@@ -593,9 +643,7 @@ async function testPatientAndAdminPermissions() {
     });
     const bypassReference = `rule-test-${nonce}-legacy-closure-bypass`;
     const bypassBatch = writeBatch(db);
-    const bypassActivityId = `${bypassReference}-event`;
-    bypassBatch.set(doc(db, 'appointments', bypassReference), { ...booking, reference: bypassReference, lastActivityId: bypassActivityId, dateKey: legacyClosedDate, slot: '10:00 AM' });
-    bypassBatch.set(doc(db, 'activityLogs', bypassActivityId), patientAppointmentActivity(bypassActivityId, 'appointment.created', bypassReference));
+    bypassBatch.set(doc(db, 'appointments', bypassReference), { ...booking, reference: bypassReference, dateKey: legacyClosedDate, slot: '10:00 AM' });
     bypassBatch.set(doc(db, 'slots', `${ids.branches.one}_${legacyClosedDate}_1000`), {
       branchId: ids.branches.one, dateKey: legacyClosedDate, slotKey: '1000', slot: '10:00 AM', reference: bypassReference,
     });
@@ -622,9 +670,7 @@ async function testPatientAndAdminPermissions() {
 
     await as(emails.patient, async () => {
       const indexedBypass = writeBatch(db);
-      const indexedBypassActivityId = `${bypassReference}-indexed-event`;
-      indexedBypass.set(doc(db, 'appointments', bypassReference), { ...booking, reference: bypassReference, lastActivityId: indexedBypassActivityId, dateKey: legacyClosedDate, slot: '10:00 AM' });
-      indexedBypass.set(doc(db, 'activityLogs', indexedBypassActivityId), patientAppointmentActivity(indexedBypassActivityId, 'appointment.created', bypassReference));
+      indexedBypass.set(doc(db, 'appointments', bypassReference), { ...booking, reference: bypassReference, dateKey: legacyClosedDate, slot: '10:00 AM' });
       indexedBypass.set(doc(db, 'slots', `${ids.branches.one}_${legacyClosedDate}_1000`), {
         branchId: ids.branches.one, dateKey: legacyClosedDate, slotKey: '1000', slot: '10:00 AM', reference: bypassReference,
       });
@@ -647,9 +693,7 @@ async function testPatientAndAdminPermissions() {
 
     await as(emails.patient, async () => {
       const reopenedBooking = writeBatch(db);
-      const reopenedActivityId = `rule-test-${nonce}-reopened-booking-event`;
-      reopenedBooking.set(doc(db, 'appointments', bypassReference), { ...booking, reference: bypassReference, lastActivityId: reopenedActivityId, dateKey: legacyClosedDate, slot: '10:00 AM' });
-      reopenedBooking.set(doc(db, 'activityLogs', reopenedActivityId), patientAppointmentActivity(reopenedActivityId, 'appointment.created', bypassReference));
+      reopenedBooking.set(doc(db, 'appointments', bypassReference), { ...booking, reference: bypassReference, dateKey: legacyClosedDate, slot: '10:00 AM' });
       reopenedBooking.set(doc(db, 'slots', `${ids.branches.one}_${legacyClosedDate}_1000`), {
         branchId: ids.branches.one, dateKey: legacyClosedDate, slotKey: '1000', slot: '10:00 AM', reference: bypassReference,
       });
@@ -667,11 +711,9 @@ async function testPatientAndAdminPermissions() {
     ]) {
       const legacyExceptionBatch = writeBatch(db);
       const exceptionReference = `rule-test-${nonce}-${dateKey}`;
-      const exceptionActivityId = `rule-test-${nonce}-${dateKey}-event`;
       const exceptionLedgerId = `${ids.branches.one}__${dateKey}`;
       const exceptionSlotId = `${ids.branches.one}_${dateKey}_1000`;
-      legacyExceptionBatch.set(doc(db, 'appointments', exceptionReference), { ...booking, reference: exceptionReference, lastActivityId: exceptionActivityId, dateKey, slot: '10:00 AM' });
-      legacyExceptionBatch.set(doc(db, 'activityLogs', exceptionActivityId), patientAppointmentActivity(exceptionActivityId, 'appointment.created', exceptionReference));
+      legacyExceptionBatch.set(doc(db, 'appointments', exceptionReference), { ...booking, reference: exceptionReference, dateKey, slot: '10:00 AM' });
       legacyExceptionBatch.set(doc(db, 'slots', exceptionSlotId), {
         branchId: ids.branches.one, dateKey, slotKey: '1000', slot: '10:00 AM', reference: exceptionReference,
       });
@@ -693,12 +735,10 @@ async function testPatientAndAdminPermissions() {
     const crossDateBooking = {
       ...booking,
       reference: crossDateReference,
-      lastActivityId: `${crossDateReference}-event`,
       dateKey: '2099-04-17',
     };
     const crossDateBookingBatch = writeBatch(db);
     crossDateBookingBatch.set(doc(db, 'appointments', crossDateReference), crossDateBooking);
-    crossDateBookingBatch.set(doc(db, 'activityLogs', crossDateBooking.lastActivityId), patientAppointmentActivity(crossDateBooking.lastActivityId, 'appointment.created', crossDateReference));
     crossDateBookingBatch.set(doc(db, 'slots', crossDateSlotId), {
       branchId: ids.branches.one, dateKey: '2099-04-17', slotKey: '1000', slot: '10:00', reference: crossDateReference,
     });
@@ -710,13 +750,10 @@ async function testPatientAndAdminPermissions() {
     await expectAllowed('Patient can create a second reservation for cross-date reschedule coverage', () => crossDateBookingBatch.commit());
 
     const movedReference = `${crossDateReference}-moved`;
-    const movedActivityId = `${movedReference}-event`;
-    const sourceCancellationActivityId = `${crossDateReference}-rescheduled-event`;
     const movedSlotId = `${ids.branches.one}_2099-04-18_1100`;
     const moved = {
       ...crossDateBooking,
       reference: movedReference,
-      lastActivityId: movedActivityId,
       dateKey: '2099-04-18',
       slot: '11:00',
       slotKey: '1100',
@@ -726,12 +763,10 @@ async function testPatientAndAdminPermissions() {
     };
     const crossDateMove = writeBatch(db);
     crossDateMove.update(doc(db, 'appointments', crossDateReference), {
-      status: 'Cancelled', lastActivityId: sourceCancellationActivityId, updatedAt: serverTimestamp(),
+      status: 'Cancelled', updatedAt: serverTimestamp(),
     });
-    crossDateMove.set(doc(db, 'activityLogs', sourceCancellationActivityId), patientAppointmentActivity(sourceCancellationActivityId, 'appointment.cancelled', crossDateReference));
     crossDateMove.delete(doc(db, 'slots', crossDateSlotId));
     crossDateMove.set(doc(db, 'appointments', movedReference), moved);
-    crossDateMove.set(doc(db, 'activityLogs', movedActivityId), patientAppointmentActivity(movedActivityId, 'appointment.created', movedReference));
     crossDateMove.set(doc(db, 'slots', movedSlotId), {
       branchId: ids.branches.one, dateKey: '2099-04-18', slotKey: '1100', slot: '11:00', reference: movedReference,
     });
@@ -1395,7 +1430,7 @@ async function testPatientDoctorLedgerBooking() {
       serviceId, serviceName: serviceNames[serviceId], durationMinutes,
       doctorId: selectedDoctorId, doctorName: doctorNames[selectedDoctorId], doctorPreference: preference,
       preferredDoctorId: preference === 'specific' ? selectedDoctorId : null,
-      reservationIntervalKeys: keys, lastActivityId: `${reference}-activity`, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      reservationIntervalKeys: keys, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     };
   };
   const ledgerId = `${ids.branches.one}__${dateKey}`;
@@ -1414,7 +1449,6 @@ async function testPatientDoctorLedgerBooking() {
     const reservations = Object.fromEntries(appointment.reservationIntervalKeys.map(key => [key, appointment.reference]));
     const appointmentLedgerId = `${appointment.branchId}__${appointment.dateKey}`;
     batch.set(doc(db, 'appointments', appointment.reference), appointment);
-    batch.set(doc(db, 'activityLogs', appointment.lastActivityId), patientAppointmentActivity(appointment.lastActivityId, 'appointment.created', appointment.reference, appointment.branchId, appointment.branchName));
     batch.set(doc(db, 'slots', appointmentLedgerId), newLedger(reservations, 'reserve', appointment.reference, appointment.reservationIntervalKeys, appointment.dateKey, appointment.branchId));
     try {
       await batch.commit();
@@ -1441,7 +1475,6 @@ async function testPatientDoctorLedgerBooking() {
     });
     const batch = writeBatch(db);
     batch.set(doc(db, 'appointments', appointment.reference), appointment);
-    batch.set(doc(db, 'activityLogs', appointment.lastActivityId), patientAppointmentActivity(appointment.lastActivityId, 'appointment.created', appointment.reference, appointment.branchId, appointment.branchName));
     batch.update(ledgerRef, {
       reservations,
       lastMutation: { kind: 'reserve', key: keys[0], keys, reference: appointment.reference },
@@ -1480,6 +1513,92 @@ async function testPatientDoctorLedgerBooking() {
     await rejectNewLedgerBooking('Doctor-specific ledger rejects a temporary closure', closedLedgerBooking, {
       isClosed: true, closedReason: 'Temporary closure test',
     });
+
+    const doctorBlockedDate = '2026-12-10';
+    const doctorBlockedDateRef = adminDb.doc(`doctors/${doctorId}/branches/${ids.branches.one}/unavailableDates/${doctorBlockedDate}`);
+    const existingReference = `rule-test-${nonce}-preserved-doctor-date-appointment`;
+    const existingAppointment = makeAppointment(existingReference, serviceOneHour, 9, 60, doctorId,
+      ids.users.patient, emails.patient, 'specific', doctorBlockedDate);
+    existingAppointment.appointmentDate = AdminTimestamp.fromDate(new Date(`${doctorBlockedDate}T00:00:00+08:00`));
+    existingAppointment.appointmentAt = AdminTimestamp.fromDate(new Date(`${doctorBlockedDate}T09:00:00+08:00`));
+    existingAppointment.createdAt = new Date();
+    existingAppointment.updatedAt = new Date();
+    const doctorDateLedgerId = `${ids.branches.one}__${doctorBlockedDate}`;
+    await Promise.all([
+      adminDb.doc(`appointments/${existingReference}`).set(existingAppointment),
+      adminDb.doc(`slots/${doctorDateLedgerId}`).set(newLedger(
+        { [existingAppointment.reservationIntervalKeys[0]]: existingReference }, 'reserve', existingReference,
+        existingAppointment.reservationIntervalKeys, doctorBlockedDate
+      )),
+      doctorBlockedDateRef.set({ branchId: ids.branches.one, dateKey: doctorBlockedDate, createdAt: new Date() }),
+    ]);
+    await expectAllowed('Patient can read the exact doctor/date exception used by booking availability', () => getDoc(
+      doc(db, 'doctors', doctorId, 'branches', ids.branches.one, 'unavailableDates', doctorBlockedDate)
+    ));
+    const blockedDoctorBooking = makeAppointment(`rule-test-${nonce}-blocked-doctor-date-booking`, serviceOneHour, 10, 60,
+      doctorId, ids.users.patient, emails.patient, 'specific', doctorBlockedDate);
+    const blockedDoctorBatch = writeBatch(db);
+    blockedDoctorBatch.set(doc(db, 'appointments', blockedDoctorBooking.reference), blockedDoctorBooking);
+    blockedDoctorBatch.update(doc(db, 'slots', doctorDateLedgerId), newLedger({
+      [existingAppointment.reservationIntervalKeys[0]]: existingReference,
+      [blockedDoctorBooking.reservationIntervalKeys[0]]: blockedDoctorBooking.reference,
+    }, 'reserve', blockedDoctorBooking.reference, blockedDoctorBooking.reservationIntervalKeys, doctorBlockedDate));
+    await expectDenied('Rules reject booking the doctor on a specifically unavailable date', () => blockedDoctorBatch.commit());
+    const preservedAfterBlock = await adminDb.doc(`appointments/${existingReference}`).get();
+    const ledgerAfterBlock = (await adminDb.doc(`slots/${doctorDateLedgerId}`).get()).data();
+    if (!preservedAfterBlock.exists || preservedAfterBlock.data().status !== 'Requested'
+      || ledgerAfterBlock.reservations[existingAppointment.reservationIntervalKeys[0]] !== existingReference
+      || (await adminDb.doc(`appointments/${blockedDoctorBooking.reference}`).get()).exists) {
+      throw new Error('Blocking a doctor date changed an existing appointment or left a new booking behind.');
+    }
+    console.log('PASS A doctor date block denies new bookings while preserving existing appointments and reservations');
+
+    const sameDoctorOtherDate = dateAtOffset(8);
+    const sameDoctorOtherDateBooking = makeAppointment(`rule-test-${nonce}-same-doctor-other-date`, serviceOneHour, 10, 60,
+      doctorId, ids.users.patient, emails.patient, 'specific', sameDoctorOtherDate);
+    const sameDoctorOtherDateLedger = `${ids.branches.one}__${sameDoctorOtherDate}`;
+    await adminDb.doc(`slots/${sameDoctorOtherDateLedger}`).set({
+      branchId: ids.branches.one, dateKey: sameDoctorOtherDate, schemaVersion: 2,
+      reservations: {}, blockedIntervals: {}, isClosed: false, closedReason: null, lastMutation: null,
+    });
+    const sameDoctorOtherDateBatch = writeBatch(db);
+    sameDoctorOtherDateBatch.set(doc(db, 'appointments', sameDoctorOtherDateBooking.reference), sameDoctorOtherDateBooking);
+    sameDoctorOtherDateBatch.update(doc(db, 'slots', sameDoctorOtherDateLedger), newLedger({
+      [sameDoctorOtherDateBooking.reservationIntervalKeys[0]]: sameDoctorOtherDateBooking.reference,
+    }, 'reserve', sameDoctorOtherDateBooking.reference, sameDoctorOtherDateBooking.reservationIntervalKeys, sameDoctorOtherDate));
+    await expectAllowed('The same doctor remains bookable on another normally available date', () => sameDoctorOtherDateBatch.commit());
+
+    const otherDoctorBooking = makeAppointment(`rule-test-${nonce}-other-doctor-on-blocked-date`, serviceOneHour, 10, 60,
+      secondDoctorId, ids.users.patient, emails.patient, 'noPreference', doctorBlockedDate);
+    const otherDoctorBatch = writeBatch(db);
+    otherDoctorBatch.set(doc(db, 'appointments', otherDoctorBooking.reference), otherDoctorBooking);
+    otherDoctorBatch.update(doc(db, 'slots', doctorDateLedgerId), newLedger({
+      ...ledgerAfterBlock.reservations,
+      [otherDoctorBooking.reservationIntervalKeys[0]]: otherDoctorBooking.reference,
+    }, 'reserve', otherDoctorBooking.reference, otherDoctorBooking.reservationIntervalKeys, doctorBlockedDate));
+    await expectAllowed('Another doctor remains bookable on the unavailable date', () => otherDoctorBatch.commit());
+
+    const otherBranchBooking = makeAppointment(`rule-test-${nonce}-other-branch-on-blocked-date`, serviceBranchTwoOnly, 10, 60,
+      crossBranchDoctorId, ids.users.patient, emails.patient, 'specific', doctorBlockedDate, ids.branches.two);
+    const otherBranchBatch = writeBatch(db);
+    otherBranchBatch.set(doc(db, 'appointments', otherBranchBooking.reference), otherBranchBooking);
+    otherBranchBatch.set(doc(db, 'slots', `${ids.branches.two}__${doctorBlockedDate}`), newLedger(
+      { [otherBranchBooking.reservationIntervalKeys[0]]: otherBranchBooking.reference }, 'reserve', otherBranchBooking.reference,
+      otherBranchBooking.reservationIntervalKeys, doctorBlockedDate, ids.branches.two
+    ));
+    await expectAllowed('Another branch remains bookable on the doctor’s unavailable date', () => otherBranchBatch.commit());
+
+    await doctorBlockedDateRef.delete();
+    const restoredDoctorBooking = makeAppointment(`rule-test-${nonce}-doctor-after-date-restored`, serviceOneHour, 11, 60,
+      doctorId, ids.users.patient, emails.patient, 'specific', doctorBlockedDate);
+    const restoredLedger = (await getDoc(doc(db, 'slots', doctorDateLedgerId))).data();
+    const restoredBatch = writeBatch(db);
+    restoredBatch.set(doc(db, 'appointments', restoredDoctorBooking.reference), restoredDoctorBooking);
+    restoredBatch.update(doc(db, 'slots', doctorDateLedgerId), newLedger({
+      ...restoredLedger.reservations,
+      [restoredDoctorBooking.reservationIntervalKeys[0]]: restoredDoctorBooking.reference,
+    }, 'reserve', restoredDoctorBooking.reference, restoredDoctorBooking.reservationIntervalKeys, doctorBlockedDate));
+    await expectAllowed('Removing the doctor date block restores normal weekly availability', () => restoredBatch.commit());
   });
 
   const secondClientApp = initializeClientApp({ apiKey: 'emulator-only-fake-key', authDomain: 'localhost', projectId }, `rules-test-second-patient-${randomUUID()}`);
@@ -1503,9 +1622,6 @@ async function testPatientDoctorLedgerBooking() {
     if (key in reservations) throw new Error('The doctor interval was already reserved.');
     const nextReservations = { ...reservations, [key]: appointment.reference };
     transaction.set(doc(clientDb, 'appointments', appointment.reference), appointment);
-    transaction.set(doc(clientDb, 'activityLogs', appointment.lastActivityId), patientAppointmentActivity(
-      appointment.lastActivityId, 'appointment.created', appointment.reference, appointment.branchId, appointment.branchName, appointment.uid
-    ));
     transaction.set(transactionLedgerRef, newLedger(nextReservations, 'reserve', appointment.reference, appointment.reservationIntervalKeys, appointment.dateKey, appointment.branchId));
   });
   await Promise.all([
@@ -1580,18 +1696,14 @@ async function testPatientDoctorLedgerBooking() {
     const oneReference = firstReference;
     const oneKeys = first.reservationIntervalKeys;
     const oneLedger = (await getDoc(doc(db, 'slots', ledgerId))).data();
-    const firstCancelActivityId = `${oneReference}-cancel-event`;
     const cancelOne = writeBatch(db);
-    cancelOne.update(doc(db, 'appointments', oneReference), { status: 'Cancelled', lastActivityId: firstCancelActivityId, updatedAt: serverTimestamp() });
-    cancelOne.set(doc(db, 'activityLogs', firstCancelActivityId), patientAppointmentActivity(firstCancelActivityId, 'appointment.cancelled', oneReference));
+    cancelOne.update(doc(db, 'appointments', oneReference), { status: 'Cancelled', updatedAt: serverTimestamp() });
     cancelOne.update(doc(db, 'slots', ledgerId), newLedger({ [secondKey]: secondReference }, 'release', oneReference, oneKeys));
     await expectAllowed('Patient cancellation atomically releases one doctor reservation', () => cancelOne.commit());
     if (oneLedger.reservations[oneKeys[0]] !== oneReference) throw new Error('The one-hour booking did not reserve its ledger key.');
 
     const cancelSecond = writeBatch(secondDb);
-    const secondCancelActivityId = `${secondReference}-cancel-event`;
-    cancelSecond.update(doc(secondDb, 'appointments', secondReference), { status: 'Cancelled', lastActivityId: secondCancelActivityId, updatedAt: serverTimestamp() });
-    cancelSecond.set(doc(secondDb, 'activityLogs', secondCancelActivityId), patientAppointmentActivity(secondCancelActivityId, 'appointment.cancelled', secondReference, ids.branches.one, 'Rules Branch One', secondPatientUid));
+    cancelSecond.update(doc(secondDb, 'appointments', secondReference), { status: 'Cancelled', updatedAt: serverTimestamp() });
     cancelSecond.update(doc(secondDb, 'slots', ledgerId), newLedger({}, 'release', secondReference, [secondKey]));
     await signInWithEmailAndPassword(secondAuth, secondPatientEmail, password);
     try {
@@ -1612,13 +1724,10 @@ async function testPatientDoctorLedgerBooking() {
     const legacyKey = legacyBooking.reservationIntervalKeys[0];
     const legacyBatch = writeBatch(db);
     legacyBatch.set(doc(db, 'appointments', legacyReference), legacyBooking);
-    legacyBatch.set(doc(db, 'activityLogs', legacyBooking.lastActivityId), patientAppointmentActivity(legacyBooking.lastActivityId, 'appointment.created', legacyReference));
     legacyBatch.set(doc(db, 'slots', ledgerId), newLedger({ [legacyKey]: legacyReference }, 'reserve', legacyReference, [legacyKey]));
     await expectAllowed('Legacy service-to-branch assignment remains bookable with branch-roster eligibility', () => legacyBatch.commit());
     const cancelLegacy = writeBatch(db);
-    const legacyCancelEvent = `${legacyReference}-cancel-event`;
-    cancelLegacy.update(doc(db, 'appointments', legacyReference), { status: 'Cancelled', lastActivityId: legacyCancelEvent, updatedAt: serverTimestamp() });
-    cancelLegacy.set(doc(db, 'activityLogs', legacyCancelEvent), patientAppointmentActivity(legacyCancelEvent, 'appointment.cancelled', legacyReference));
+    cancelLegacy.update(doc(db, 'appointments', legacyReference), { status: 'Cancelled', updatedAt: serverTimestamp() });
     cancelLegacy.update(doc(db, 'slots', ledgerId), newLedger({}, 'release', legacyReference, [legacyKey]));
     await expectAllowed('Legacy-assignment booking cancellation still releases its doctor reservation', () => cancelLegacy.commit());
 
@@ -1627,7 +1736,6 @@ async function testPatientDoctorLedgerBooking() {
     const twoKeys = two.reservationIntervalKeys;
     const twoBooking = writeBatch(db);
     twoBooking.set(doc(db, 'appointments', twoReference), two);
-    twoBooking.set(doc(db, 'activityLogs', two.lastActivityId), patientAppointmentActivity(two.lastActivityId, 'appointment.created', twoReference));
     twoBooking.set(doc(db, 'slots', ledgerId), newLedger({ [twoKeys[0]]: twoReference, [twoKeys[1]]: twoReference }, 'reserve', twoReference, twoKeys));
     await expectAllowed('Patient can atomically book two consecutive hourly reservations', () => twoBooking.commit());
 
@@ -1640,9 +1748,7 @@ async function testPatientDoctorLedgerBooking() {
 
     const current = (await getDoc(doc(db, 'slots', ledgerId))).data();
     const cancelTwo = writeBatch(db);
-    const twoCancelEvent = `${twoReference}-cancel-event`;
-    cancelTwo.update(doc(db, 'appointments', twoReference), { status: 'Cancelled', lastActivityId: twoCancelEvent, updatedAt: serverTimestamp() });
-    cancelTwo.set(doc(db, 'activityLogs', twoCancelEvent), patientAppointmentActivity(twoCancelEvent, 'appointment.cancelled', twoReference));
+    cancelTwo.update(doc(db, 'appointments', twoReference), { status: 'Cancelled', updatedAt: serverTimestamp() });
     cancelTwo.update(doc(db, 'slots', ledgerId), newLedger({}, 'release', twoReference, twoKeys));
     await expectAllowed('Patient cancellation atomically releases both doctor reservations', () => cancelTwo.commit());
     if (current.reservations[twoKeys[0]] !== twoReference || current.reservations[twoKeys[1]] !== twoReference) {
@@ -1654,21 +1760,18 @@ async function testPatientDoctorLedgerBooking() {
     const moveFromKey = moveFrom.reservationIntervalKeys[0];
     const moveBooking = writeBatch(db);
     moveBooking.set(doc(db, 'appointments', moveReference), moveFrom);
-    moveBooking.set(doc(db, 'activityLogs', moveFrom.lastActivityId), patientAppointmentActivity(moveFrom.lastActivityId, 'appointment.created', moveReference, moveFrom.branchId, moveFrom.branchName));
     moveBooking.set(doc(db, 'slots', ledgerId), newLedger({ [moveFromKey]: moveReference }, 'reserve', moveReference, moveFrom.reservationIntervalKeys));
     await expectAllowed('Patient can create an appointment for direct-reschedule verification', () => moveBooking.commit());
 
     const moveToKey = `${doctorId}__1400`;
     const moveChangeId = `rule-test-${nonce}-direct-move-change`;
-    const directRescheduleActivityId = `rule-test-${nonce}-direct-move-event`;
     const moveBatch = writeBatch(db);
     moveBatch.update(doc(db, 'appointments', moveReference), {
       slot: '02:00 PM', slotKey: '1400', startTime: '14:00', startHour: 14,
       appointmentAt: Timestamp.fromDate(new Date(`${dateKey}T14:00:00+08:00`)),
       reservationIntervalKeys: [moveToKey], rescheduleReason: 'Schedule adjustment',
-      lastChangeId: moveChangeId, lastActivityId: directRescheduleActivityId, updatedAt: serverTimestamp(),
+      lastChangeId: moveChangeId, updatedAt: serverTimestamp(),
     });
-    moveBatch.set(doc(db, 'activityLogs', directRescheduleActivityId), patientAppointmentActivity(directRescheduleActivityId, 'appointment.rescheduled', moveReference));
     moveBatch.set(doc(db, 'appointments', moveReference, 'changes', moveChangeId), {
       kind: 'directReschedule', status: 'completed', reason: 'Schedule adjustment',
       previousDateKey: dateKey, previousSlot: moveFrom.slot, previousDoctorId: doctorId,
@@ -1681,12 +1784,47 @@ async function testPatientDoctorLedgerBooking() {
     });
     await expectAllowed('Patient can atomically reschedule and move a doctor reservation', () => moveBatch.commit());
 
+    const directRescheduleBlock = adminDb.doc(`doctors/${doctorId}/branches/${ids.branches.one}/unavailableDates/${dateKey}`);
+    await directRescheduleBlock.set({ branchId: ids.branches.one, dateKey, createdAt: new Date() });
+    const blockedMoveKey = `${doctorId}__1500`;
+    const blockedMoveChangeId = `rule-test-${nonce}-direct-move-blocked-date`;
+    const blockedMoveBatch = writeBatch(db);
+    blockedMoveBatch.update(doc(db, 'appointments', moveReference), {
+      slot: '03:00 PM', slotKey: '1500', startTime: '15:00', startHour: 15,
+      appointmentAt: Timestamp.fromDate(new Date(`${dateKey}T15:00:00+08:00`)),
+      reservationIntervalKeys: [blockedMoveKey], rescheduleReason: 'Move into a doctor blackout',
+      lastChangeId: blockedMoveChangeId, updatedAt: serverTimestamp(),
+    });
+    blockedMoveBatch.set(doc(db, 'appointments', moveReference, 'changes', blockedMoveChangeId), {
+      kind: 'directReschedule', status: 'completed', reason: 'Move into a doctor blackout',
+      previousDateKey: dateKey, previousSlot: '02:00 PM', previousDoctorId: doctorId,
+      nextDateKey: dateKey, nextSlot: '03:00 PM', actualDoctorId: doctorId, createdAt: serverTimestamp(),
+    });
+    blockedMoveBatch.update(doc(db, 'slots', ledgerId), {
+      ...newLedger({ [blockedMoveKey]: moveReference }, 'move', moveReference, [blockedMoveKey]),
+      lastMutation: { kind: 'move', key: blockedMoveKey, keys: [blockedMoveKey], reference: moveReference,
+        previousKey: moveToKey, previousKeys: [moveToKey] },
+    });
+    await expectDenied('A patient cannot directly reschedule into a doctor-unavailable date', () => blockedMoveBatch.commit());
+    const [unchangedMove, unchangedMoveLedger, rejectedMoveChange] = await Promise.all([
+      adminDb.doc(`appointments/${moveReference}`).get(),
+      adminDb.doc(`slots/${ledgerId}`).get(),
+      adminDb.doc(`appointments/${moveReference}/changes/${blockedMoveChangeId}`).get(),
+    ]);
+    if (unchangedMove.data().slot !== '02:00 PM'
+      || unchangedMoveLedger.data().reservations[moveToKey] !== moveReference
+      || blockedMoveKey in unchangedMoveLedger.data().reservations
+      || rejectedMoveChange.exists) {
+      throw new Error('A rejected doctor-unavailable reschedule changed the original appointment or reservation.');
+    }
+    await directRescheduleBlock.delete();
+    console.log('PASS Patient direct rescheduling is denied on a blocked doctor date and leaves its original reservation intact');
+
     const requestReference = `rule-test-${nonce}-change-request`;
     const upcoming = makeAppointment(requestReference, serviceOneHour, 10, 60);
     const requestKeys = upcoming.reservationIntervalKeys;
     const requestBooking = writeBatch(db);
     requestBooking.set(doc(db, 'appointments', requestReference), upcoming);
-    requestBooking.set(doc(db, 'activityLogs', upcoming.lastActivityId), patientAppointmentActivity(upcoming.lastActivityId, 'appointment.created', requestReference));
     requestBooking.set(doc(db, 'slots', ledgerId), newLedger({ [moveToKey]: moveReference, [requestKeys[0]]: requestReference }, 'reserve', requestReference, requestKeys));
     await expectAllowed('Patient can create an eligible appointment for request-flow verification', () => requestBooking.commit());
     // Use the trusted Admin SDK only to prepare the existing Upcoming state
@@ -1694,14 +1832,13 @@ async function testPatientDoctorLedgerBooking() {
     // their own Requested appointment.
     await adminDb.doc(`appointments/${requestReference}`).update({ status: 'Upcoming' });
     const requestId = `rule-test-${nonce}-cancel-request`;
-    const requestActivityId = `rule-test-${nonce}-cancel-request-event`;
     const changeBatch = writeBatch(db);
-    changeBatch.update(doc(db, 'appointments', requestReference), { pendingChangeId: requestId, lastActivityId: requestActivityId, updatedAt: serverTimestamp() });
-    changeBatch.set(doc(db, 'activityLogs', requestActivityId), patientAppointmentActivity(requestActivityId, 'appointment.cancellationRequested', requestReference));
+    changeBatch.update(doc(db, 'appointments', requestReference), { pendingChangeId: requestId, updatedAt: serverTimestamp() });
     changeBatch.set(doc(db, 'appointments', requestReference, 'changes', requestId), {
       kind: 'cancellation', status: 'pending', branchId: ids.branches.one, reason: 'Schedule conflict', createdAt: serverTimestamp()
     });
     await expectAllowed('Patient can request cancellation without releasing the original reservation', () => changeBatch.commit());
+    await assertNoPatientActivity(requestReference);
     const afterRequest = (await getDoc(doc(db, 'slots', ledgerId))).data();
     if (afterRequest.reservations[requestKeys[0]] !== requestReference) throw new Error('A pending cancellation request released the original reservation.');
     await expectAllowed('Patient can read its request history', () => getDocs(collection(db, 'appointments', requestReference, 'changes')));
@@ -1752,7 +1889,6 @@ async function testPatientDoctorLedgerBooking() {
       const reservations = snapshot.exists() ? snapshot.data().reservations : {};
       const batch = writeBatch(db);
       batch.set(doc(db, 'appointments', appointment.reference), appointment);
-      batch.set(doc(db, 'activityLogs', appointment.lastActivityId), patientAppointmentActivity(appointment.lastActivityId, 'appointment.created', appointment.reference, appointment.branchId, appointment.branchName));
       batch.set(doc(db, 'slots', branchLedgerId), newLedger({ ...reservations, [key]: appointment.reference }, 'reserve', appointment.reference,
         appointment.reservationIntervalKeys, appointment.dateKey, appointment.branchId));
       await expectAllowed(label, () => batch.commit());
@@ -1763,7 +1899,6 @@ async function testPatientDoctorLedgerBooking() {
     await rejectAppointment('Patient cannot book on a disabled regular operating day', bookingOnDisabledDay);
     const closedDateBatch = writeBatch(db);
     closedDateBatch.set(doc(db, 'appointments', bookingOnClosureDate.reference), bookingOnClosureDate);
-    closedDateBatch.set(doc(db, 'activityLogs', bookingOnClosureDate.lastActivityId), patientAppointmentActivity(bookingOnClosureDate.lastActivityId, 'appointment.created', bookingOnClosureDate.reference, bookingOnClosureDate.branchId, bookingOnClosureDate.branchName));
     closedDateBatch.update(doc(db, 'slots', `${ids.branches.one}__${closureDate}`), newLedger({
       [bookingOnClosureDate.reservationIntervalKeys[0]]: bookingOnClosureDate.reference
     }, 'reserve', bookingOnClosureDate.reference, bookingOnClosureDate.reservationIntervalKeys, closureDate));
@@ -1788,9 +1923,7 @@ async function testPatientDoctorLedgerBooking() {
       const reservations = { ...snapshot.data().reservations };
       appointment.reservationIntervalKeys.forEach(key => { delete reservations[key]; });
       const batch = writeBatch(db);
-      const activityId = `${appointment.reference}-cancel-event`;
-      batch.update(doc(db, 'appointments', appointment.reference), { status: 'Cancelled', lastActivityId: activityId, updatedAt: serverTimestamp() });
-      batch.set(doc(db, 'activityLogs', activityId), patientAppointmentActivity(activityId, 'appointment.cancelled', appointment.reference, appointment.branchId, appointment.branchName));
+      batch.update(doc(db, 'appointments', appointment.reference), { status: 'Cancelled', updatedAt: serverTimestamp() });
       batch.update(doc(db, 'slots', branchLedgerId), newLedger(reservations, 'release', appointment.reference,
         appointment.reservationIntervalKeys, appointment.dateKey, appointment.branchId));
       await batch.commit();
@@ -1801,6 +1934,106 @@ async function testPatientDoctorLedgerBooking() {
   });
 
   await adminDb.doc(`schedules/${ids.branches.one}`).update({ operatingDays: allWeekdays });
+
+  const recurringSlotActivity = async (branchId, slotKey, unavailable, options = {}) => {
+    const branch = (await adminDb.doc(`branches/${branchId}`).get()).data();
+    const existing = Array.isArray(branch.unavailableSlots) ? branch.unavailableSlots : [];
+    const next = unavailable
+      ? [...new Set([...existing, slotKey])].sort()
+      : existing.filter(key => key !== slotKey);
+    const activityId = `rule-test-${nonce}-recurring-slot-${randomUUID()}`;
+    const action = unavailable ? 'schedule.slotUnavailable' : 'schedule.slotAvailable';
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'branches', branchId), {
+      unavailableSlots: options.mismatched ? [...new Set([...next, '1100'])].sort() : next,
+      lastActivityId: activityId,
+    });
+    if (!options.missingActivity) batch.set(doc(db, 'activityLogs', activityId), {
+      actorUid: recurringStaffUid,
+      actorName: 'Rules staff',
+      actorRole: 'staff',
+      action,
+      targetType: 'schedule',
+      targetId: options.mismatched ? '1000' : slotKey,
+      targetName: `Recurring slot ${options.mismatched ? '1000' : slotKey}`,
+      branchId,
+      branchName: branch.name,
+      createdAt: serverTimestamp(),
+    });
+    return batch.commit();
+  };
+  const recurringStaffUid = `rule-test-${nonce}-recurring-slot-staff`;
+  const recurringStaffEmail = await createAccount(recurringStaffUid, 'staff', {
+    branchId: ids.branches.one, active: true, provisioningStatus: 'complete',
+  });
+  await as(recurringStaffEmail, () => recurringSlotActivity(ids.branches.one, '1000', true));
+  console.log('PASS Staff can atomically make an hourly time unavailable for its assigned branch');
+  await as(recurringStaffEmail, () => expectDenied('Staff cannot change another branch recurring availability', () =>
+    recurringSlotActivity(ids.branches.two, '1000', true)));
+  await as(recurringStaffEmail, () => expectDenied('Recurring availability change without its activity record is denied', () =>
+    recurringSlotActivity(ids.branches.one, '1100', true, { missingActivity: true })));
+  await as(recurringStaffEmail, () => expectDenied('Mismatched recurring availability activity cannot authorize a different slot change', () =>
+    recurringSlotActivity(ids.branches.one, '1100', true, { mismatched: true })));
+
+  const recurringBlockedOneHour = makeAppointment(`rule-test-${nonce}-recurring-blocked-one-hour`, serviceOneHour, 10, 60);
+  const recurringBlockedSecondHour = makeAppointment(`rule-test-${nonce}-recurring-blocked-second-hour`, serviceTwoHour, 9, 120);
+  const recurringBlockedOtherDate = makeAppointment(`rule-test-${nonce}-recurring-blocked-other-date`, serviceOneHour, 10, 60,
+    doctorId, ids.users.patient, emails.patient, 'specific', dateAtOffset(3));
+  await as(emails.patient, async () => {
+    await rejectNewLedgerBooking('Patient cannot book a branch-wide unavailable hourly start', recurringBlockedOneHour, {});
+    await rejectNewLedgerBooking('Two-hour booking cannot overlap a branch-wide unavailable second interval', recurringBlockedSecondHour, {});
+    await rejectNewLedgerBooking('Recurring unavailable time also applies on another branch date', recurringBlockedOtherDate, {});
+
+    const sourceReference = `rule-test-${nonce}-recurring-slot-reschedule-source`;
+    const sourceAppointment = makeAppointment(sourceReference, serviceOneHour, 9, 60);
+    const sourceKey = sourceAppointment.reservationIntervalKeys[0];
+    const targetKey = `${doctorId}__1000`;
+    const sourceLedgerRef = doc(db, 'slots', `${ids.branches.one}__${dateKey}`);
+    const sourceBatch = writeBatch(db);
+    sourceBatch.set(doc(db, 'appointments', sourceReference), sourceAppointment);
+    sourceBatch.set(sourceLedgerRef, newLedger({ [sourceKey]: sourceReference }, 'reserve', sourceReference,
+      sourceAppointment.reservationIntervalKeys, dateKey));
+    await expectAllowed('Patient can create an appointment before testing a recurring-slot reschedule', () => sourceBatch.commit());
+    const moveId = `rule-test-${nonce}-recurring-slot-reschedule-request`;
+    const moveBatch = writeBatch(db);
+    moveBatch.update(doc(db, 'appointments', sourceReference), {
+      slot: '10:00 AM', slotKey: '1000', startTime: '10:00', startHour: 10,
+      appointmentAt: Timestamp.fromDate(new Date(`${dateKey}T10:00:00+08:00`)),
+      reservationIntervalKeys: [targetKey], rescheduleReason: 'Recurring branch time is unavailable',
+      lastChangeId: moveId, updatedAt: serverTimestamp(),
+    });
+    moveBatch.set(doc(db, 'appointments', sourceReference, 'changes', moveId), {
+      kind: 'directReschedule', status: 'completed', reason: 'Recurring branch time is unavailable',
+      previousDateKey: dateKey, previousSlot: sourceAppointment.slot, previousDoctorId: doctorId,
+      nextDateKey: dateKey, nextSlot: '10:00 AM', actualDoctorId: doctorId, createdAt: serverTimestamp(),
+    });
+    moveBatch.update(sourceLedgerRef, {
+      ...newLedger({ [targetKey]: sourceReference }, 'move', sourceReference, [targetKey], dateKey),
+      lastMutation: { kind: 'move', key: targetKey, keys: [targetKey], reference: sourceReference,
+        previousKey: sourceKey, previousKeys: [sourceKey] },
+    });
+    await expectDenied('Patient cannot reschedule into a branch-wide unavailable time', () => moveBatch.commit());
+    const [savedAppointment, savedLedger] = await Promise.all([
+      adminDb.doc(`appointments/${sourceReference}`).get(), adminDb.doc(`slots/${sourceLedgerRef.id}`).get(),
+    ]);
+    if (savedAppointment.data().slotKey !== '0900' || savedLedger.data().reservations[sourceKey] !== sourceReference
+      || targetKey in savedLedger.data().reservations) {
+      throw new Error('Rejected recurring-slot reschedule changed the appointment or its original reservation.');
+    }
+    console.log('PASS Patient rescheduling into a branch-wide unavailable time is rejected atomically');
+
+    const otherBranchBooking = makeAppointment(`rule-test-${nonce}-other-branch-recurring-slot`, serviceBranchTwoOnly, 10, 60,
+      crossBranchDoctorId, ids.users.patient, emails.patient, 'specific', dateKey, ids.branches.two);
+    const otherBranchLedgerId = `${ids.branches.two}__${dateKey}`;
+    const otherBranchBatch = writeBatch(db);
+    otherBranchBatch.set(doc(db, 'appointments', otherBranchBooking.reference), otherBranchBooking);
+    otherBranchBatch.set(doc(db, 'slots', otherBranchLedgerId), newLedger(
+      Object.fromEntries(otherBranchBooking.reservationIntervalKeys.map(key => [key, otherBranchBooking.reference])),
+      'reserve', otherBranchBooking.reference, otherBranchBooking.reservationIntervalKeys, dateKey, ids.branches.two));
+    await expectAllowed('Recurring unavailable time at Branch One does not affect Branch Two', () => otherBranchBatch.commit());
+  });
+  await as(recurringStaffEmail, () => recurringSlotActivity(ids.branches.one, '1000', false));
+  console.log('PASS Staff can restore the recurring hourly time and branch-specific booking restriction is isolated');
 }
 
 async function testStaffPatientChangeDecisions() {
@@ -1954,6 +2187,64 @@ async function testStaffPatientChangeDecisions() {
   }
   console.log('PASS Staff atomically moves a two-hour appointment across date ledgers within the Rules access budget');
 
+  // A Staff approval cannot move an existing appointment onto a doctor date
+  // exception. The five-write batch must fail as a whole, retaining the old
+  // appointment fields, pending request, and both old reservations.
+  const blockedMoveRef = `rule-test-${nonce}-staff-blocked-date-move`;
+  const blockedMoveId = `rule-test-${nonce}-staff-blocked-date-request`;
+  const blockedOldDate = dateAt(13);
+  const blockedTargetDate = dateAt(14);
+  const blockedOldKeys = keysFor(9);
+  const blockedNextKeys = keysFor(11);
+  const blockedOldLedgerRef = doc(db, 'slots', `${ids.branches.one}__${blockedOldDate}`);
+  const blockedTargetLedgerRef = doc(db, 'slots', `${ids.branches.one}__${blockedTargetDate}`);
+  await Promise.all([
+    adminDb.doc(`appointments/${blockedMoveRef}`).set(makeAppointment(blockedMoveRef, blockedOldDate, 9, 'Upcoming', blockedMoveId)),
+    adminDb.doc(`appointments/${blockedMoveRef}/changes/${blockedMoveId}`).set({ kind: 'reschedule', status: 'pending', branchId: ids.branches.one, reason: 'Move into unavailable date', preferredDateKey: blockedTargetDate, preferredSlot: '11:00 AM', preferredDoctorId: null, createdAt: new Date() }),
+    adminDb.doc(`slots/${blockedOldLedgerRef.id}`).set(makeLedger(blockedOldDate, { [blockedOldKeys[0]]: blockedMoveRef, [blockedOldKeys[1]]: blockedMoveRef })),
+    adminDb.doc(`slots/${blockedTargetLedgerRef.id}`).set(makeLedger(blockedTargetDate, {})),
+    adminDb.doc(`branches/${ids.branches.one}`).update({ unavailableSlots: ['1100'] }),
+  ]);
+  await as(decisionStaffEmail, async () => {
+    const activityId = `${blockedMoveRef}-staff-move-event`;
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'appointments', blockedMoveRef), {
+      dateKey: blockedTargetDate, slot: '11:00 AM', slotKey: '1100', startTime: '11:00', startHour: 11,
+      appointmentDate: Timestamp.fromDate(new Date(`${blockedTargetDate}T00:00:00+08:00`)),
+      appointmentAt: Timestamp.fromDate(new Date(`${blockedTargetDate}T11:00:00+08:00`)),
+      reservationIntervalKeys: blockedNextKeys, pendingChangeId: deleteField(), lastChangeId: blockedMoveId,
+      lastActivityId: activityId, updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'activityLogs', activityId), staffAppointmentActivity(activityId, 'appointment.changeApproved', blockedMoveRef, ids.branches.one, 'Rules Branch One', decisionStaffUid));
+    batch.update(doc(db, 'appointments', blockedMoveRef, 'changes', blockedMoveId), {
+      status: 'approved', actualDoctorId: doctorId, decisionNote: 'Blocked date test', decidedAt: serverTimestamp(),
+    });
+    batch.update(blockedTargetLedgerRef, {
+      [`reservations.${blockedNextKeys[0]}`]: blockedMoveRef,
+      [`reservations.${blockedNextKeys[1]}`]: blockedMoveRef,
+      lastMutation: { kind: 'staffMoveReserve', reference: blockedMoveRef, changeId: blockedMoveId, key: blockedNextKeys[0], keys: blockedNextKeys },
+    });
+    batch.update(blockedOldLedgerRef, {
+      [`reservations.${blockedOldKeys[0]}`]: deleteField(),
+      [`reservations.${blockedOldKeys[1]}`]: deleteField(),
+      lastMutation: { kind: 'staffMoveRelease', reference: blockedMoveRef, changeId: blockedMoveId, keys: blockedOldKeys },
+    });
+    await expectDenied('Staff cannot approve a two-hour reschedule that overlaps a branch-wide unavailable time', () => batch.commit());
+  });
+  const [blockedAppointmentAfter, blockedChangeAfter, blockedOldLedgerAfter, blockedTargetLedgerAfter, blockedMoveActivity] = await Promise.all([
+    adminDb.doc(`appointments/${blockedMoveRef}`).get(), adminDb.doc(`appointments/${blockedMoveRef}/changes/${blockedMoveId}`).get(),
+    adminDb.doc(`slots/${blockedOldLedgerRef.id}`).get(), adminDb.doc(`slots/${blockedTargetLedgerRef.id}`).get(),
+    adminDb.doc(`activityLogs/${blockedMoveRef}-staff-move-event`).get(),
+  ]);
+  if (blockedAppointmentAfter.data().dateKey !== blockedOldDate || blockedChangeAfter.data().status !== 'pending'
+    || blockedOldKeys.some(key => blockedOldLedgerAfter.data().reservations[key] !== blockedMoveRef)
+    || blockedNextKeys.some(key => key in blockedTargetLedgerAfter.data().reservations)
+    || blockedMoveActivity.exists) {
+    throw new Error('Rejected recurring-slot Staff reschedule changed its appointment, request, reservation, or activity record.');
+  }
+  await adminDb.doc(`branches/${ids.branches.one}`).update({ unavailableSlots: FieldValue.delete() });
+  console.log('PASS Staff two-hour reschedule into a branch-wide unavailable time is rejected atomically');
+
   // Two Staff approvals racing for the same doctor and two-hour interval must
   // never overwrite one another. The losing four-write batch must roll back,
   // including its appointment, change record, and old reservations.
@@ -2085,16 +2376,14 @@ async function testLegacyClosureBackfill() {
     await expectDenied('Patient cannot bypass an indexed legacy closure', () => closedBatch.commit());
 
     const openReference = `rule-test-${nonce}-open-date-after-index`;
-    const openActivityId = `${openReference}-event`;
     const openBatch = writeBatch(db);
     openBatch.set(doc(db, 'appointments', openReference), {
       reference: openReference, uid: ids.users.patient, branchId: ids.branches.two,
       branchName: 'Rules Branch Two', branchAddress: 'One Street', branchPhone: '09123456789',
       dateKey: openDate, slot: '10:00 AM', slotKey: '1000', fullName: 'Rules Patient',
       email: emails.patient, phone: '09123456789', reason: 'Open date remains bookable', status: 'Requested',
-      durationMinutes: 60, reservationIntervalKeys: ['legacy__1000'], lastActivityId: openActivityId, createdAt: serverTimestamp(),
+      durationMinutes: 60, reservationIntervalKeys: ['legacy__1000'], createdAt: serverTimestamp(),
     });
-    openBatch.set(doc(db, 'activityLogs', openActivityId), patientAppointmentActivity(openActivityId, 'appointment.created', openReference, ids.branches.two, 'Rules Branch Two'));
     openBatch.set(doc(db, 'slots', `${ids.branches.two}_${openDate}_1000`), {
       branchId: ids.branches.two, dateKey: openDate, slotKey: '1000', slot: '10:00 AM', reference: openReference,
     });
@@ -2152,12 +2441,9 @@ async function testScheduleBookingConcurrency() {
       branchName: 'Rules Branch One', branchAddress: 'One Street', branchPhone: '09123456789',
       dateKey: raceDate, slot: '10:00', slotKey: '1000', fullName: 'Race Patient',
       email: emails.patient, phone: '09123456789', reason: 'Atomic block race', status: 'Requested',
-      durationMinutes: 60, reservationIntervalKeys: ['legacy__1000'], lastActivityId: `${appointmentRef}-event`, createdAt: serverTimestamp(),
+      durationMinutes: 60, reservationIntervalKeys: ['legacy__1000'], createdAt: serverTimestamp(),
     };
     transaction.set(doc(patientDb, 'appointments', appointmentRef), appointment);
-    transaction.set(doc(patientDb, 'activityLogs', appointment.lastActivityId), patientAppointmentActivity(
-      appointment.lastActivityId, 'appointment.created', appointmentRef
-    ));
     transaction.set(doc(patientDb, 'slots', legacySlotId), {
       branchId: ids.branches.one, dateKey: raceDate, slotKey: '1000', slot: '10:00', reference: appointmentRef,
     });

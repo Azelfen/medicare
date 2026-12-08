@@ -4,7 +4,7 @@ import { prepareAdminActivity } from './ActivityRecording';
 import { prepareStaffScheduleActivity } from './ActivityRecording';
 import { createReservationLedger } from './ReservationLedger';
 import { reservationLedgerKey } from './ReservationLedger';
-import { doctorCanCoverReservation } from './doctorstorage';
+import { doctorCanCoverReservation, doctorUnavailableDateRef } from './doctorstorage';
 import type { Doctor } from './doctorstorage';
 import {
   bookingDateError,
@@ -30,6 +30,8 @@ export interface Schedule {
   duration: 30 | 60;
   operatingDays: ClinicWeekday[];
   blockedSlots: string[];
+  /** Hourly HHmm starts disabled across every operating day at this branch. */
+  unavailableSlots: string[];
   closedDates: ClosedDate[];
   legacyClosedDateKeys?: Record<string, string>;
   legacyClosedDateCount?: number;
@@ -46,7 +48,7 @@ export interface DoctorBookableSlot extends Slot {
   doctorIds: string[];
 }
 
-const displayDefaults: Schedule = { open: '', close: '', duration: 60, operatingDays: [], blockedSlots: [], closedDates: [], hoursConfigured: false };
+const displayDefaults: Schedule = { open: '', close: '', duration: 60, operatingDays: [], blockedSlots: [], unavailableSlots: [], closedDates: [], hoursConfigured: false };
 
 const WEEKDAYS: readonly ClinicWeekday[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
@@ -87,6 +89,9 @@ function scheduleFromData(data?: Partial<Schedule>): Schedule {
     duration: data?.duration === 30 ? 30 : 60,
     operatingDays,
     blockedSlots: Array.isArray(data?.blockedSlots) ? [...data.blockedSlots] : [],
+    unavailableSlots: Array.isArray(data?.unavailableSlots)
+      ? data.unavailableSlots.filter((key): key is string => typeof key === 'string' && /^([01][0-9]|2[0-3])00$/.test(key))
+      : [],
     // Once indexed, only entries still present in this security projection are
     // currently closed. The original array remains untouched in Firestore.
     closedDates: legacyClosedDateKeys
@@ -146,6 +151,32 @@ export async function saveScheduleHours(branchId: string, hours: Pick<Schedule, 
     targetName: 'Branch schedule', branchId
   });
   return changeSchedule(branchId, current => ({ ...current, ...hours, operatingDays, hoursConfigured: true }), true, activity);
+}
+
+/** Enables or disables one hourly appointment start across all branch dates. */
+export async function updateRecurringUnavailableSlot(branchId: string, slotKey: string, unavailable: boolean) {
+  if (!/^([01][0-9]|2[0-3])00$/.test(slotKey)) throw new Error('Choose a valid hourly appointment time.');
+  const activity = await prepareStaffScheduleActivity(branchId, unavailable ? 'schedule.slotUnavailable' : 'schedule.slotAvailable');
+  if (!activity) throw new Error('Sign in with an active Staff account to change branch availability.');
+  const scheduleRef = doc(db, 'schedules', branchId);
+  const branchRef = doc(db, 'branches', branchId);
+  return runTransaction(db, async transaction => {
+    const [snapshot, branchSnapshot] = await Promise.all([transaction.get(scheduleRef), transaction.get(branchRef)]);
+    if (!snapshot.exists() || !branchSnapshot.exists()) throw new Error('This branch has no saved operating hours. Ask an Admin to configure them.');
+    const current = scheduleFromData({ ...(snapshot.data() as Partial<Schedule>), unavailableSlots: branchSnapshot.data().unavailableSlots });
+    if (!current.hoursConfigured) throw new Error('This branch has no saved operating hours. Ask an Admin to configure them.');
+    if (!hourlySlotLabels(current, 60).some(label => slotKeyOf(label) === slotKey)) {
+      throw new Error('That time is outside the branch’s available appointment times.');
+    }
+    const existing = new Set(current.unavailableSlots);
+    if (existing.has(slotKey) === unavailable) return current;
+    if (unavailable) existing.add(slotKey);
+    else existing.delete(slotKey);
+    const next = [...existing].sort();
+    transaction.update(branchRef, { unavailableSlots: next, lastActivityId: activity.activityId });
+    transaction.set(activity.activityRef, activity.record(slotKey, `Recurring slot ${slotKey}`));
+    return { ...current, unavailableSlots: next };
+  });
 }
 
 export async function updateBlockedSlots(branchId: string, add: string[], remove: string[]) {
@@ -413,9 +444,11 @@ export function slotLabels(schedule: Schedule) {
 }
 
 export async function fetchSchedule(branchId: string): Promise<Schedule> {
-  const snapshot = await getDoc(doc(db, 'schedules', branchId));
+  const [snapshot, branchSnapshot] = await Promise.all([
+    getDoc(doc(db, 'schedules', branchId)), getDoc(doc(db, 'branches', branchId))
+  ]);
   if (!snapshot.exists()) return { ...displayDefaults };
-  return scheduleFromData(snapshot.data() as Partial<Schedule>);
+  return scheduleFromData({ ...(snapshot.data() as Partial<Schedule>), unavailableSlots: branchSnapshot.data()?.unavailableSlots });
 }
 
 function slotLabelForTime(time: string) {
@@ -451,7 +484,8 @@ export async function fetchSlots(branchId: string, dateKey: string, serviceDurat
     if (!start) return { label, state: 'unavailable' as const };
     const intervals = reservationIntervals(dateKey, start, serviceDurationMinutes);
     const booked = intervals.some(interval => takenKeys.has(slotKeyOf(slotLabelForTime(interval.time))));
-    const blocked = intervals.some(interval => schedule.blockedSlots.includes(`${dateKey}|${slotLabelForTime(interval.time)}`)
+    const blocked = intervals.some(interval => schedule.unavailableSlots.includes(slotKeyOf(slotLabelForTime(interval.time)))
+      || schedule.blockedSlots.includes(`${dateKey}|${slotLabelForTime(interval.time)}`)
       || ledger.blockedIntervals[slotKeyOf(slotLabelForTime(interval.time))] === true);
     return {
     label,
@@ -469,10 +503,12 @@ export async function fetchDoctorSlots(
 ): Promise<DoctorBookableSlot[]> {
   if (bookingDateError(dateKey)) return [];
   reservationIntervalCount(serviceDurationMinutes);
-  const [schedule, ledgerSnapshot] = await Promise.all([
+  const [schedule, ledgerSnapshot, unavailableDateSnapshots] = await Promise.all([
     fetchSchedule(branchId),
-    getDoc(doc(db, 'slots', `${branchId}__${dateKey}`))
+    getDoc(doc(db, 'slots', `${branchId}__${dateKey}`)),
+    Promise.all(doctors.map(doctor => getDoc(doctorUnavailableDateRef(doctor.id, branchId, dateKey))))
   ]);
+  const unavailableDoctorIds = new Set(doctors.flatMap((doctor, index) => unavailableDateSnapshots[index].exists() ? [doctor.id] : []));
   if (!schedule.hoursConfigured || !isOperatingDay(dateKey, schedule.operatingDays)) return [];
   const data = ledgerSnapshot.exists() ? ledgerSnapshot.data() : undefined;
   const ledger = readLedger(branchId, dateKey, data, schedule);
@@ -485,9 +521,11 @@ export async function fetchDoctorSlots(
     if (!start || closed) return { label, state: 'unavailable', doctorIds: [] };
     const intervals = reservationIntervals(dateKey, start, serviceDurationMinutes);
     const intervalKeys = intervals.map(interval => slotKeyOf(slotLabelForTime(interval.time)));
-    const blocked = intervals.some((interval, index) => schedule.blockedSlots.includes(`${dateKey}|${slotLabelForTime(interval.time)}`)
+    const blocked = intervals.some((interval, index) => schedule.unavailableSlots.includes(intervalKeys[index])
+      || schedule.blockedSlots.includes(`${dateKey}|${slotLabelForTime(interval.time)}`)
       || ledger.blockedIntervals[intervalKeys[index]] === true);
-    const availableDoctors = blocked ? [] : doctors.filter(doctor => doctor.active
+    const availableDoctors = blocked ? [] : doctors.filter(doctor => !unavailableDoctorIds.has(doctor.id)
+      && doctor.active
       && doctorCanCoverReservation(doctor, branchId, dateKey, start, serviceDurationMinutes)
       && intervals.every(interval => {
         const key = reservationLedgerKey(doctor.id, interval.time);

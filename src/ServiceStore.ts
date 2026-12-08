@@ -287,22 +287,18 @@ export async function copyLegacyServiceAssignments(): Promise<number> {
 /** Collection-group query constrained by the authenticated Staff profile branch. */
 export async function fetchStaffBranchServices(branchId: string): Promise<ClinicService[]> {
   if (!branchId.trim()) throw new Error('Your Staff account has no assigned branch.');
-  // Query both states separately so disabled assignments remain visible and
-  // can be re-enabled. Every query is explicit about branch, global service
-  // state, and the assignment's enabled value.
-  const [enabledSnapshot, disabledSnapshot] = await Promise.all([true, false].map(enabled => getDocs(query(
+  // Keep one query constrained to the authenticated branch and active global
+  // services. `enabled` is intentionally not a query filter: Staff must also
+  // see their own disabled assignments so they can re-enable them.
+  const snapshot = await getDocs(query(
     collectionGroup(db, 'branchAssignments'),
     where('branchId', '==', branchId),
-    where('serviceActive', '==', true),
-    where('enabled', '==', enabled)
-  ))));
-  const assignmentDocs = [...enabledSnapshot.docs, ...disabledSnapshot.docs];
-  const records = await Promise.all(assignmentDocs.map(async assignmentDoc => {
+    where('serviceActive', '==', true)
+  ));
+  const records = await Promise.all(snapshot.docs.map(async assignmentDoc => {
     const serviceReference = assignmentDoc.ref.parent.parent;
     if (!serviceReference || assignmentDoc.data().branchId !== branchId) return null;
-    let serviceSnapshot;
-    try { serviceSnapshot = await getDoc(serviceReference); }
-    catch { return null; }
+    const serviceSnapshot = await getDoc(serviceReference);
     if (!serviceSnapshot.exists() || serviceSnapshot.data().active !== true) return null;
     const data = assignmentDoc.data();
     const assignment: ServiceBranchAssignment = {

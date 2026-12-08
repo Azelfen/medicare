@@ -1,8 +1,8 @@
-import {collection, doc, FieldPath, getDoc, getDocs, orderBy, query, updateDoc, where, writeBatch} from 'firebase/firestore';
+import {collection, deleteDoc, doc, FieldPath, getDoc, getDocs, orderBy, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch} from 'firebase/firestore';
 import { db } from './firebase';
 import { auth } from './firebase';
 import { prepareAdminActivity } from './ActivityRecording';
-import { emptyWeeklyAvailability, hasConfiguredWeeklyAvailability, isValidOperatingWindow, isValidWeeklyAvailability, isWithinWeeklyAvailability } from './ManilaTime';
+import { daysFromManilaToday, emptyWeeklyAvailability, hasConfiguredWeeklyAvailability, isValidDateKey, isValidOperatingWindow, isValidWeeklyAvailability, isWithinWeeklyAvailability } from './ManilaTime';
 import type { ClinicWeekday, WeeklyAvailability } from './ManilaTime';
 
 export type DoctorWeekday = ClinicWeekday;
@@ -20,9 +20,58 @@ export interface Doctor {
   availabilityWindows: DoctorAvailabilityWindow;
 }
 
+export interface DoctorUnavailableDate {
+  dateKey: string;
+  branchId: string;
+}
+
 export type doctorinput = Omit<Doctor, 'id' | 'availabilityWindows'> & { availabilityWindows?: DoctorAvailabilityWindow };
 
 const weekdays = new Set<DoctorWeekday>(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']);
+
+/** Date exceptions live below a doctor and branch, separate from recurring weekdays. */
+export function doctorUnavailableDateRef(doctorId: string, branchId: string, dateKey: string) {
+    return doc(db, 'doctors', doctorId, 'branches', branchId, 'unavailableDates', dateKey);
+}
+
+export async function fetchDoctorUnavailableDates(doctorId: string, branchId: string): Promise<DoctorUnavailableDate[]> {
+    if (!doctorId.trim() || !branchId.trim()) return [];
+    const snapshot = await getDocs(collection(db, 'doctors', doctorId, 'branches', branchId, 'unavailableDates'));
+    return snapshot.docs.flatMap(item => {
+        const data = item.data();
+        return data.branchId === branchId && data.dateKey === item.id && isValidDateKey(item.id)
+            ? [{ branchId, dateKey: item.id }]
+            : [];
+    }).sort((left, right) => left.dateKey.localeCompare(right.dateKey));
+}
+
+export async function markDoctorUnavailableDate(doctorId: string, branchId: string, dateKey: string): Promise<void> {
+    if (!doctorId.trim() || !branchId.trim() || !isValidDateKey(dateKey)) {
+        throw new Error('Choose a valid calendar date for this doctor.');
+    }
+    if ((daysFromManilaToday(dateKey) ?? -1) < 0) {
+        throw new Error('A past date cannot be marked unavailable.');
+    }
+    const doctor = await getDoc(doc(db, 'doctors', doctorId));
+    if (!doctor.exists() || doctor.data().branchId !== branchId) {
+        throw new Error('This doctor is no longer assigned to your branch. Refresh and try again.');
+    }
+    const reference = doctorUnavailableDateRef(doctorId, branchId, dateKey);
+    if ((await getDoc(reference)).exists()) throw new Error('This date is already marked unavailable.');
+    await setDoc(reference, { branchId, dateKey, createdAt: serverTimestamp() });
+}
+
+export async function restoreDoctorAvailabilityDate(doctorId: string, branchId: string, dateKey: string): Promise<void> {
+    if (!doctorId.trim() || !branchId.trim() || !isValidDateKey(dateKey)) {
+        throw new Error('The unavailable date record is invalid. Refresh and try again.');
+    }
+    const doctor = await getDoc(doc(db, 'doctors', doctorId));
+    if (!doctor.exists() || doctor.data().branchId !== branchId) {
+        throw new Error('This doctor is no longer assigned to your branch. Refresh and try again.');
+    }
+    const reference = doctorUnavailableDateRef(doctorId, branchId, dateKey);
+    if ((await getDoc(reference)).exists()) await deleteDoc(reference);
+}
 
 export function normalizeDoctorAvailability(value: unknown): DoctorAvailabilityWindow {
     const availability = emptyWeeklyAvailability();
@@ -168,7 +217,26 @@ export async function updateDoctorWeekdayAvailability(
         return;
     }
     if (actorProfile.data()?.role !== 'staff') throw new Error('Only authorized Staff or Admin users can change doctor availability.');
-    await updateDoc(current.ref, new FieldPath('availabilityWindows', weekday), window);
+    let initializedAvailability = false;
+    if (!('availabilityWindows' in current.data())) {
+        initializedAvailability = await runTransaction(db, async transaction => {
+            const latest = await transaction.get(current.ref);
+            if (!latest.exists() || latest.data().branchId !== branchId) {
+                throw new Error('Doctor not found in your assigned branch. Refresh and try again.');
+            }
+            if ('availabilityWindows' in latest.data()) return false;
+            transaction.update(current.ref, { availabilityWindows: emptyWeeklyAvailability() });
+            return true;
+        });
+    }
+    try {
+        await updateDoc(current.ref, new FieldPath('availabilityWindows', weekday), window);
+    } catch (error) {
+        if (initializedAvailability) {
+            throw new Error('The weekly schedule was initialized, but the selected weekday was not saved. Retry Save Changes.', { cause: error });
+        }
+        throw error;
+    }
 }
 
 export async function deleteDoctor (id: string) {

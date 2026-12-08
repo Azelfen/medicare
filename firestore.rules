@@ -212,10 +212,12 @@ service cloud.firestore {
       return branch.data.active == true;
     }
 
-    function slotNotManuallyBlocked(branchId, dateKey, slot) {
+    function slotNotManuallyBlocked(branchId, dateKey, slot, slotKey) {
       let path = /databases/$(database)/documents/schedules/$(branchId);
       let schedule = get(path);
+      let branch = get(branchPath(branchId));
       return !((dateKey + '|' + slot) in schedule.data.blockedSlots)
+        && !('unavailableSlots' in branch.data && slotKey in branch.data.unavailableSlots)
         && legacyClosedDateAllowsBooking(schedule.data, dateKey);
     }
 
@@ -240,7 +242,7 @@ service cloud.firestore {
         && appointment.data.dateKey == data.dateKey
         && appointment.data.slotKey == data.slotKey
         && appointment.data.slot == data.slot
-        && slotNotManuallyBlocked(data.branchId, data.dateKey, data.slot);
+        && slotNotManuallyBlocked(data.branchId, data.dateKey, data.slot, data.slotKey);
     }
 
     function ledgerHasAvailableInterval(branchId, dateKey, slotKey, reference) {
@@ -285,7 +287,7 @@ service cloud.firestore {
           'reference', 'uid', 'branchId', 'branchName', 'branchAddress',
           'branchPhone', 'dateKey', 'slot', 'slotKey', 'fullName', 'email',
           'phone', 'reason', 'status', 'createdAt', 'rescheduleReason',
-          'rescheduledFrom', 'durationMinutes', 'reservationIntervalKeys', 'lastActivityId'
+          'rescheduledFrom', 'durationMinutes', 'reservationIntervalKeys'
         ])
         && reference == data.reference
         && data.uid == request.auth.uid
@@ -309,9 +311,6 @@ service cloud.firestore {
         && data.reservationIntervalKeys[0] == 'legacy__' + data.slotKey
         && data.status == 'Requested'
         && data.createdAt == request.time
-        && data.lastActivityId is string
-        && validOperationalActivityShape(data.lastActivityId, 'appointment.created', reference,
-          data.branchId, data.branchName, 'patient')
         && branch.data.active == true
         && validLegacyBranchHours(schedule.data, data)
         && slot.data.reference == reference
@@ -343,7 +342,7 @@ service cloud.firestore {
       return doctor.availabilityWindows[weekdayName(weekday)];
     }
 
-    function validBookingDate(data, schedule, doctor) {
+    function validBookingDate(data, schedule, doctor, branch) {
       let localToday = request.time + duration.value(8, 'h');
       let localDate = data.appointmentDate + duration.value(8, 'h');
       let window = doctorWindowForDay(doctor, localDate.dayOfWeek());
@@ -351,9 +350,13 @@ service cloud.firestore {
       return data.appointmentDate is timestamp
         && data.appointmentAt is timestamp
         && validCalendarDateKey(data.dateKey)
+        && data.branchId is string
+        && data.doctorId is string
+        && !exists(doctorUnavailableDatePath(data.doctorId, data.branchId, data.dateKey))
         && timestamp.date(int(data.dateKey[0:4]), int(data.dateKey[5:7]), int(data.dateKey[8:10])) == localDate.date()
         && schedule.operatingDays is list
         && schedule.operatingDays.hasAny([weekdayName(localDate.dayOfWeek())])
+        && branchTimeAvailabilityAllowed(branch, data)
         && data.appointmentDate.hours() == 16
         && data.appointmentDate.minutes() == 0
         && data.appointmentDate.seconds() == 0
@@ -377,6 +380,14 @@ service cloud.firestore {
         && schedule.open < schedule.close
         && data.startTime >= schedule.open
         && schedule.close >= paddedHour(endHour) + ':00';
+    }
+
+    function branchTimeAvailabilityAllowed(branch, data) {
+      let first = paddedHour(data.startHour) + '00';
+      let second = paddedHour(data.startHour + 1) + '00';
+      return !('unavailableSlots' in branch)
+        || (!(first in branch.unavailableSlots)
+          && (data.durationMinutes <= 60 || !(second in branch.unavailableSlots)));
     }
 
     function validLegacyBranchHours(schedule, data) {
@@ -465,15 +476,12 @@ service cloud.firestore {
         // Every expected field is read and validated in the appointment and
         // reservation rules. Exact count rejects additions without the
         // quadratic hasAll/hasOnly cost on this larger document.
-        && data.keys().size() == 29
+        && data.keys().size() == 28
         && reference == data.reference
         && data.uid == request.auth.uid
         && data.status == 'Requested'
         && data.createdAt == request.time
         && data.updatedAt == request.time
-        && data.lastActivityId is string
-        && validOperationalActivityShape(data.lastActivityId, 'appointment.created', reference,
-          data.branchId, data.branchName, 'patient')
         && data.reservationIntervalKeys is list
         && data.reservationIntervalKeys.size() in [1, 2]
         && data.durationMinutes is int
@@ -491,7 +499,7 @@ service cloud.firestore {
         && doctor.data.branchId == data.branchId
         && doctor.data.active == true
         && data.doctorName == doctor.data.name
-        && validBookingDate(data, schedule.data, doctor.data)
+        && validBookingDate(data, schedule.data, doctor.data, branch.data)
         && data.startHour is int
         && data.startHour >= 0 && data.startHour <= 23
         && data.slotKey == paddedHour(data.startHour) + '00'
@@ -523,7 +531,7 @@ service cloud.firestore {
         && before.status == 'Requested'
         && !('pendingChangeId' in before)
         && after.diff(before).affectedKeys().hasOnly(['dateKey', 'slot', 'slotKey', 'startTime', 'startHour', 'appointmentDate', 'appointmentAt',
-          'doctorId', 'doctorName', 'doctorPreference', 'preferredDoctorId', 'reservationIntervalKeys', 'rescheduleReason', 'lastChangeId', 'lastActivityId', 'updatedAt'])
+          'doctorId', 'doctorName', 'doctorPreference', 'preferredDoctorId', 'reservationIntervalKeys', 'rescheduleReason', 'lastChangeId', 'updatedAt'])
         && after.uid == before.uid
         && after.branchId == before.branchId
         && after.serviceId == before.serviceId
@@ -547,15 +555,12 @@ service cloud.firestore {
         && doctor.data.name == after.doctorName
         && after.doctorPreference in ['specific', 'noPreference']
         && after.preferredDoctorId == (after.doctorPreference == 'specific' ? after.doctorId : null)
-        && validBookingDate(after, schedule.data, doctor.data)
+        && validBookingDate(after, schedule.data, doctor.data, branch.data)
         && after.slotKey == paddedHour(after.startHour) + '00'
         && after.startTime == paddedHour(after.startHour) + ':00'
         && after.slot == displayTimeForHour(after.startHour)
         && validBranchHours(schedule.data, after)
-        && validDoctorLedgerState(ledger, after, reference)
-        && after.lastActivityId is string
-        && validOperationalActivityShape(after.lastActivityId, 'appointment.rescheduled', reference,
-          after.branchId, after.branchName, 'patient');
+        && validDoctorLedgerState(ledger, after, reference);
     }
 
     function validPatientPendingChangeParentUpdate(reference) {
@@ -567,15 +572,11 @@ service cloud.firestore {
         && before.uid == request.auth.uid
         && before.status == 'Upcoming'
         && !('pendingChangeId' in before)
-        && after.diff(before).affectedKeys().hasOnly(['pendingChangeId', 'lastActivityId', 'updatedAt'])
+        && after.diff(before).affectedKeys().hasOnly(['pendingChangeId', 'updatedAt'])
         && after.pendingChangeId is string
-        && after.lastActivityId is string
         && after.updatedAt == request.time
         && change.data.status == 'pending'
-        && change.data.kind in ['reschedule', 'cancellation']
-        && validOperationalActivityShape(after.lastActivityId,
-          change.data.kind == 'cancellation' ? 'appointment.cancellationRequested' : 'appointment.rescheduleRequested',
-          reference, after.branchId, after.branchName, 'patient');
+        && change.data.kind in ['reschedule', 'cancellation'];
     }
 
     function changePath(reference, changeId) {
@@ -689,6 +690,7 @@ service cloud.firestore {
 
     function validStaffRescheduleChangeTime(before, change, parentAfter) {
       let schedule = get(schedulePath(before.branchId));
+      let branch = get(branchPath(before.branchId));
       let doctor = get(doctorPath(parentAfter.data.doctorId));
       return parentAfter.data.branchId == before.branchId
         && parentAfter.data.dateKey == change.preferredDateKey
@@ -697,7 +699,7 @@ service cloud.firestore {
         && doctor.data.branchId == before.branchId
         && doctor.data.active == true
         && validBranchHours(schedule.data, parentAfter.data)
-        && validBookingDate(parentAfter.data, schedule.data, doctor.data)
+        && validBookingDate(parentAfter.data, schedule.data, doctor.data, branch.data)
         && legacyClosedDateAllowsBooking(schedule.data, parentAfter.data.dateKey)
         && validNoLegacyBlock(schedule.data, parentAfter.data.dateKey, parentAfter.data.startHour)
         && (parentAfter.data.durationMinutes <= 60
@@ -1114,13 +1116,14 @@ service cloud.firestore {
 
     function validBranchDocument(data) {
       return data.keys().hasAll(['order', 'name', 'address', 'phone', 'hours', 'active', 'lastActivityId'])
-        && data.keys().hasOnly(['order', 'name', 'address', 'phone', 'hours', 'active', 'lastActivityId'])
+        && data.keys().hasOnly(['order', 'name', 'address', 'phone', 'hours', 'active', 'lastActivityId', 'unavailableSlots'])
         && data.order is int
         && data.name is string
         && data.address is string
         && data.phone is string
         && data.hours is string
         && data.active is bool
+        && (!('unavailableSlots' in data) || validRecurringSlotList(data.unavailableSlots))
         && data.lastActivityId is string
         && data.lastActivityId.size() > 0;
     }
@@ -1280,9 +1283,6 @@ service cloud.firestore {
       let actor = get(userPath(request.auth.uid));
       let targetPath = appointmentPath(event.targetId);
       let appointment = getAfter(targetPath);
-      let actorIsPatient = actor.data.role == 'patient'
-        && event.actorRole == 'patient' && event.actorName == 'Patient'
-        && appointment.data.uid == request.auth.uid;
       let actorIsStaff = actor.data.role == 'staff'
         && event.actorRole == 'staff' && event.actorName == actor.data.name
         && actor.data.active == true && actor.data.provisioningStatus == 'complete'
@@ -1290,7 +1290,7 @@ service cloud.firestore {
       return event.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
         && event.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
         && event.actorUid == request.auth.uid
-        && event.actorRole in ['patient', 'staff']
+        && event.actorRole == 'staff'
         && event.targetType == 'appointment'
         && event.targetName == 'Appointment'
         && event.targetId is string
@@ -1300,10 +1300,9 @@ service cloud.firestore {
         && event.branchId == appointment.data.branchId
         && event.branchName == appointment.data.branchName
         && event.createdAt == request.time
-        && ((actorIsPatient && event.action in ['appointment.created', 'appointment.cancelled', 'appointment.rescheduled',
-              'appointment.cancellationRequested', 'appointment.rescheduleRequested'])
-          || (actorIsStaff && event.action in ['appointment.approved', 'appointment.completed', 'appointment.cancelled',
-              'appointment.changeApproved', 'appointment.changeRejected']));
+        && actorIsStaff
+        && event.action in ['appointment.approved', 'appointment.completed', 'appointment.cancelled',
+          'appointment.changeApproved', 'appointment.changeRejected'];
     }
 
     function validStaffScheduleActivityCreate(activityId) {
@@ -1347,6 +1346,80 @@ service cloud.firestore {
             && ledger.data.blockedIntervals.diff(beforeBlocks).removedKeys().size() > 0)
           || (event.action == 'schedule.closed' && beforeClosed == false && ledger.data.isClosed == true)
           || (event.action == 'schedule.reopened' && beforeClosed == true && ledger.data.isClosed == false));
+    }
+
+    function validStaffRecurringAvailabilityActivityCreate(activityId) {
+      let event = request.resource.data;
+      let actor = get(userPath(request.auth.uid));
+      let branchPathValue = branchPath(event.branchId);
+      let before = get(branchPathValue);
+      let after = getAfter(branchPathValue);
+      return event.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && event.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'targetType', 'targetId', 'targetName', 'branchId', 'branchName', 'createdAt'])
+        && exists(branchPathValue)
+        && existsAfter(branchPathValue)
+        && actor.data.role == 'staff'
+        && actor.data.active == true
+        && actor.data.provisioningStatus == 'complete'
+        && actor.data.branchId == event.branchId
+        && after.data.active == true
+        && event.actorUid == request.auth.uid
+        && event.actorName == actor.data.name
+        && event.actorRole == 'staff'
+        && event.action in ['schedule.slotUnavailable', 'schedule.slotAvailable']
+        && event.targetType == 'schedule'
+        && event.targetId is string
+        && event.targetId.matches('^(0[0-9]|1[0-9]|2[0-3])00$')
+        && event.targetName == 'Recurring slot ' + event.targetId
+        && event.branchName == after.data.name
+        && after.data.lastActivityId == activityId
+        && event.createdAt == request.time;
+    }
+
+    function validStaffRecurringActivitySource(branchId, activityId, beforeSlots, afterSlots) {
+      let eventPath = activityLogPath(activityId);
+      let event = getAfter(eventPath);
+      let added = afterSlots.size() == beforeSlots.size() + 1
+        && (beforeSlots.size() == 0 || afterSlots.hasAll(beforeSlots));
+      let removed = beforeSlots.size() == afterSlots.size() + 1
+        && (afterSlots.size() == 0 || beforeSlots.hasAll(afterSlots));
+      return existsAfter(eventPath)
+        && event.data.actorUid == request.auth.uid
+        && event.data.actorRole == 'staff'
+        && event.data.branchId == branchId
+        && event.data.branchName == request.resource.data.name
+        && event.data.targetType == 'schedule'
+        && event.data.targetId is string
+        && event.data.targetId.matches('^(0[0-9]|1[0-9]|2[0-3])00$')
+        && event.data.targetName == 'Recurring slot ' + event.data.targetId
+        && event.data.createdAt == request.time
+        && ((event.data.action == 'schedule.slotUnavailable'
+            && added
+            && event.data.targetId in afterSlots
+            && !(event.data.targetId in beforeSlots))
+          || (event.data.action == 'schedule.slotAvailable'
+            && removed
+            && event.data.targetId in beforeSlots
+            && !(event.data.targetId in afterSlots)));
+    }
+
+    function validStaffRecurringAvailabilityUpdate(branchId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let beforeSlots = 'unavailableSlots' in before ? before.unavailableSlots : [];
+      let afterSlots = 'unavailableSlots' in after ? after.unavailableSlots : [];
+      return staffOwnsBranch(branchId)
+        && after.diff(before).affectedKeys().hasOnly(['unavailableSlots', 'lastActivityId'])
+        && 'unavailableSlots' in after
+        && validRecurringSlotList(beforeSlots)
+        && validRecurringSlotList(afterSlots)
+        && ((afterSlots.size() == beforeSlots.size() + 1
+              && (beforeSlots.size() == 0 || afterSlots.hasAll(beforeSlots)))
+          || (beforeSlots.size() == afterSlots.size() + 1
+              && (afterSlots.size() == 0 || beforeSlots.hasAll(afterSlots))))
+        && after.lastActivityId is string
+        && (!('lastActivityId' in before) || after.lastActivityId != before.lastActivityId)
+        && validStaffRecurringActivitySource(branchId, after.lastActivityId, beforeSlots, afterSlots);
     }
 
     function validStaffScheduleActivitySource(branchId, dateKey, activityId) {
@@ -1431,6 +1504,37 @@ service cloud.firestore {
 
     function doctorPath(doctorId) {
       return /databases/$(database)/documents/doctors/$(doctorId);
+    }
+
+    function doctorUnavailableDatePath(doctorId, branchId, dateKey) {
+      return /databases/$(database)/documents/doctors/$(doctorId)/branches/$(branchId)/unavailableDates/$(dateKey);
+    }
+
+    function dateKeyIsNotPastInManila(dateKey) {
+      let targetDate = timestamp.date(int(dateKey[0:4]), int(dateKey[5:7]), int(dateKey[8:10]));
+      let todayInManila = (request.time + duration.value(8, 'h')).date();
+      return targetDate >= todayInManila;
+    }
+
+    function canReadDoctorUnavailableDates(doctorId, branchId) {
+      let doctor = get(doctorPath(doctorId));
+      return doctor.data.branchId == branchId
+        && (isAdmin() || staffOwnsBranch(branchId)
+          || (!hasStaffRole() && canReadPublicBranchRecord(branchId)));
+    }
+
+    function validDoctorUnavailableDateCreate(doctorId, branchId, dateKey) {
+      let data = request.resource.data;
+      let doctor = get(doctorPath(doctorId));
+      return data.keys().hasAll(['branchId', 'dateKey', 'createdAt'])
+        && data.keys().size() == 3
+        && data.branchId == branchId
+        && data.dateKey == dateKey
+        && data.createdAt == request.time
+        && validCalendarDateKey(dateKey)
+        && dateKeyIsNotPastInManila(dateKey)
+        && doctor.data.branchId == branchId
+        && (isAdmin() || staffOwnsBranch(branchId));
     }
 
     function branchPath(branchId) {
@@ -1586,7 +1690,8 @@ service cloud.firestore {
         && bookingServiceAssignmentIsEnabled(after.serviceId, after.branchId)
         && doctor.data.branchId == after.branchId
         && doctor.data.active == true
-        && doctor.data.name == after.doctorName;
+        && doctor.data.name == after.doctorName
+        && !exists(doctorUnavailableDatePath(after.doctorId, after.branchId, after.dateKey));
     }
 
     function staffCancellationReleasesSlot() {
@@ -1611,8 +1716,13 @@ service cloud.firestore {
             && get(branchPath(resource.data.branchId)).data.active == true))
         && before.data.status in ['Requested', 'Upcoming']
         && after.data.status == 'Cancelled'
-        && after.data.diff(before.data).affectedKeys().hasOnly(['status', 'lastActivityId', 'updatedAt'])
-        && after.data.lastActivityId is string
+        && (profile.data.role == 'patient'
+          ? after.data.diff(before.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          : after.data.diff(before.data).affectedKeys().hasOnly(['status', 'lastActivityId', 'updatedAt']))
+        && (profile.data.role == 'patient'
+          || (after.data.lastActivityId is string
+            && validOperationalActivityShape(after.data.lastActivityId, 'appointment.cancelled',
+              resource.data.reference, resource.data.branchId, before.data.branchName, 'staff')))
         && after.data.updatedAt == request.time
         && after.data.reference == resource.data.reference
         && after.data.branchId == resource.data.branchId
@@ -1675,6 +1785,13 @@ service cloud.firestore {
         && schedule.lastActivityId.size() > 0
         && validAdminActivityEvent(schedule.lastActivityId, 'schedule.updated', 'schedule', branchId,
           'Branch schedule', branchId, getAfter(branchPath(branchId)).data.name);
+    }
+
+    function validRecurringSlotList(slots) {
+      return slots is list
+        && slots.size() <= 24
+        && slots.hasOnly(['0000', '0100', '0200', '0300', '0400', '0500', '0600', '0700', '0800', '0900', '1000', '1100', '1200', '1300', '1400', '1500', '1600', '1700', '1800', '1900', '2000', '2100', '2200', '2300'])
+        && slots.toSet().size() == slots.size();
     }
 
     function scheduleLegacyClosureIndexOnly(before, after) {
@@ -2092,12 +2209,9 @@ service cloud.firestore {
       return before.uid == request.auth.uid
         && (('serviceId' in before && before.serviceId is string)
           ? ((before.status in ['Requested', 'Upcoming']
-              && after.diff(before).affectedKeys().hasOnly(['status', 'lastActivityId', 'updatedAt'])
+              && after.diff(before).affectedKeys().hasOnly(['status', 'updatedAt'])
               && after.status == 'Cancelled'
-              && after.lastActivityId is string
               && after.updatedAt == request.time
-              && validOperationalActivityShape(after.lastActivityId, 'appointment.cancelled', reference,
-                before.branchId, before.branchName, 'patient')
               && !existsAfter(slotPath(before.branchId, before.dateKey, before.slotKey))
               && reservationReleased(before))
             || validPatientDirectDoctorReschedule(reference, profile)
@@ -2106,12 +2220,9 @@ service cloud.firestore {
               && after.pendingChangeId is string
               && validPatientPendingChangeParentUpdate(reference)))
           : (before.status in ['Requested', 'Upcoming']
-            && after.diff(before).affectedKeys().hasOnly(['status', 'lastActivityId', 'updatedAt'])
+            && after.diff(before).affectedKeys().hasOnly(['status', 'updatedAt'])
             && after.status == 'Cancelled'
-            && after.lastActivityId is string
             && after.updatedAt == request.time
-            && validOperationalActivityShape(after.lastActivityId, 'appointment.cancelled', reference,
-              before.branchId, before.branchName, 'patient')
             && !existsAfter(slotPath(before.branchId, before.dateKey, before.slotKey))
             && reservationReleased(before)));
     }
@@ -2177,7 +2288,8 @@ service cloud.firestore {
         && request.resource.data.lastActivityId is string
         && request.resource.data.lastActivityId != resource.data.lastActivityId
         && request.resource.data.diff(resource.data).affectedKeys().hasAny(['order', 'name', 'address', 'phone', 'hours', 'active'])
-        && validActivityEvent(request.resource.data.lastActivityId, 'branch.updated', branchId, request.resource.data.name);
+        && validActivityEvent(request.resource.data.lastActivityId, 'branch.updated', branchId, request.resource.data.name)
+        || validStaffRecurringAvailabilityUpdate(branchId);
       allow delete: if isAdmin()
         && validActivityEvent('branch-deleted-' + branchId, 'branch.deleted', branchId, resource.data.name);
     }
@@ -2194,6 +2306,21 @@ service cloud.firestore {
       allow delete: if isAdmin()
         && validAdminActivityEvent('doctor-deleted-' + doctorId, 'doctor.deleted', 'doctor', doctorId,
           resource.data.name, resource.data.branchId, get(branchPath(resource.data.branchId)).data.name);
+    }
+
+    // Date-specific doctor leave is separate from recurring availability and
+    // scoped by doctor, branch, and Manila calendar date in the document path.
+    match /doctors/{doctorId}/branches/{branchId}/unavailableDates/{dateKey} {
+      allow get: if canReadDoctorUnavailableDates(doctorId, branchId);
+      allow list: if isAdmin()
+        || (staffOwnsBranch(branchId) && get(doctorPath(doctorId)).data.branchId == branchId);
+      allow create: if validDoctorUnavailableDateCreate(doctorId, branchId, dateKey);
+      allow update: if false;
+      allow delete: if isAdmin()
+        || (staffOwnsBranch(branchId)
+          && get(doctorPath(doctorId)).data.branchId == branchId
+          && resource.data.branchId == branchId
+          && resource.data.dateKey == dateKey);
     }
 
     match /schedules/{branchId} {
@@ -2336,7 +2463,9 @@ service cloud.firestore {
               : request.resource.data.targetType == 'service'
                 ? validServiceActivityCreate(activityId)
                 : request.resource.data.targetType == 'schedule'
-                  ? (validScheduleActivityCreate(activityId) || validStaffScheduleActivityCreate(activityId))
+                  ? (request.resource.data.action in ['schedule.slotUnavailable', 'schedule.slotAvailable']
+                    ? validStaffRecurringAvailabilityActivityCreate(activityId)
+                    : (validScheduleActivityCreate(activityId) || validStaffScheduleActivityCreate(activityId)))
                   : request.resource.data.targetType == 'appointment'
                     ? validAppointmentActivityCreate(activityId)
                   : false;
