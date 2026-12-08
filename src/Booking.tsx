@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { FirebaseError } from 'firebase/app';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, MapPin, Phone, Search, Stethoscope } from 'lucide-react';
 import { useAuth } from './AuthContext';
@@ -217,21 +218,35 @@ export function Booking() {
     let alive = true;
     setLoading(true); setError(''); setBranchOptions([]); setBranch(null); setDoctors([]); doctorIdRef.current = null; setDoctorId(null);
     Promise.all(branches.map(async candidate => {
-      const [schedule, assignment, branchDoctors] = await Promise.all([
-        fetchSchedule(candidate.id),
-        fetchServiceAssignmentForBooking(service.id, candidate.id),
-        fetchDoctorsForBranch(candidate.id)
-      ]);
-      if (!schedule.hoursConfigured || !assignment?.enabled) return null;
-      const eligibleDoctors = branchDoctors.filter(item => item.active
-        && item.branchId === candidate.id
-        && doctorHasConfiguredAvailability(item)
-      );
-      return eligibleDoctors.length ? candidate : null;
-    })).then(options => {
+      try {
+        const [schedule, assignment] = await Promise.all([
+          fetchSchedule(candidate.id),
+          fetchServiceAssignmentForBooking(service.id, candidate.id)
+        ]);
+        if (!schedule.hoursConfigured || !assignment?.enabled) return { branch: null, failed: false };
+        const branchDoctors = await fetchDoctorsForBranch(candidate.id);
+        const eligibleDoctors = branchDoctors.filter(item => item.active
+          && item.branchId === candidate.id
+          && doctorHasConfiguredAvailability(item)
+        );
+        return { branch: eligibleDoctors.length ? candidate : null, failed: false };
+      } catch (cause) {
+        // One branch's unavailable or malformed records must not reject the
+        // eligibility checks for every other active branch. Missing or denied
+        // setup reads mean the branch is not bookable for this service.
+        if (cause instanceof FirebaseError && ['permission-denied', 'not-found'].includes(cause.code)) {
+          return { branch: null, failed: false };
+        }
+        return { branch: null, failed: true };
+      }
+    })).then(results => {
       if (!alive) return;
-      const available = options.filter((item): item is EligibleBranch => item !== null);
+      const available = results.flatMap(result => result.branch ? [result.branch] : []);
+      const hadFailures = results.some(result => result.failed);
       setBranchOptions(available);
+      if (hadFailures) {
+        setError('Some branches could not be checked. Available branches are shown; refresh and try again if your branch is missing.');
+      }
       const preferred = available.find(item => item.id === (preferredBranchId || incoming?.branch?.id));
       if (preferred) setBranch(preferred);
       else if (rescheduleFlow && preferredBranchId) {
@@ -535,7 +550,7 @@ export function Booking() {
 
       {!rescheduleLoading && step === 2 && <section className="patient-step-body">
         <div className="patient-section-title"><span className="patient-eyebrow">Step 2 · Choose a location</span><h1>Select a branch</h1><p>{service ? `Showing branches that offer ${service.name}.` : 'Choose a service first.'}</p></div>
-        {!service ? <p className="patient-state">Choose a service first.</p> : loading ? <p className="patient-state">Checking branch availability…</p> : branchOptions.length ? <div className="patient-branch-grid patient-booking-branch-list">{branchOptions.map(item => <article key={item.id} className={`patient-directory-card patient-booking-branch ${branch?.id === item.id ? 'selected' : ''}`}><div className="patient-booking-branch-info"><h2>{item.name}</h2>{item.address && <p><MapPin size={16} aria-hidden="true"/><span>{item.address}</span></p>}{(item.phone || item.hours) && <div className="patient-booking-branch-meta">{item.phone && <span><Phone size={15} aria-hidden="true"/>{item.phone}</span>}{item.hours && <span><Clock3 size={15} aria-hidden="true"/>{item.hours}</span>}</div>}</div><button type="button" className="patient-button" aria-pressed={branch?.id === item.id} onClick={() => chooseBranch(item)}>Select Branch</button></article>)}</div> : error ? <p className="patient-alert" role="alert">{error}</p> : <p className="patient-state">This service is not currently bookable at any branch with configured hours and eligible doctors.</p>}
+        {!service ? <p className="patient-state">Choose a service first.</p> : loading ? <p className="patient-state">Checking branch availability…</p> : branchOptions.length ? <div className="patient-branch-grid patient-booking-branch-list">{branchOptions.map(item => <article key={item.id} className={`patient-directory-card patient-booking-branch ${branch?.id === item.id ? 'selected' : ''}`}><div className="patient-booking-branch-info"><h2>{item.name}</h2>{item.address && <p><MapPin size={16} aria-hidden="true"/><span>{item.address}</span></p>}{(item.phone || item.hours) && <div className="patient-booking-branch-meta">{item.phone && <span><Phone size={15} aria-hidden="true"/>{item.phone}</span>}{item.hours && <span><Clock3 size={15} aria-hidden="true"/>{item.hours}</span>}</div>}</div><button type="button" className="patient-button" aria-pressed={branch?.id === item.id} onClick={() => chooseBranch(item)}>Select Branch</button></article>)}</div> : error ? <p className="patient-state">Branch eligibility could not be verified. See the message above.</p> : <p className="patient-state">This service is not currently bookable at any branch with configured hours and eligible doctors.</p>}
       </section>}
 
       {!rescheduleLoading && step === 3 && <section className="patient-step-body">
