@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { FirebaseError } from 'firebase/app';
-import { EmailAuthProvider, createUserWithEmailAndPassword, onAuthStateChanged, reauthenticateWithCredential, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updatePassword, updateProfile, verifyBeforeUpdateEmail, GoogleAuthProvider, sendEmailVerification, signInWithPopup} from 'firebase/auth';
+import { EmailAuthProvider, createUserWithEmailAndPassword, onAuthStateChanged, reauthenticateWithCredential, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updatePassword, updateProfile, GoogleAuthProvider, sendEmailVerification, signInWithPopup} from 'firebase/auth';
 import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import type { Unsubscribe } from 'firebase/firestore';
 import { auth, db } from './firebase';
@@ -17,10 +17,12 @@ export interface AuthUser {
   active: boolean;
 }
 
-interface ProfileChanges {
+interface ProfileDetails {
   name: string;
   phone: string;
-  email: string;
+}
+
+interface PasswordChange {
   currentPassword: string;
   newPassword: string;
 }
@@ -32,11 +34,13 @@ interface ProfileResult {
 
 interface AuthValue {
   user: AuthUser | null;
+  passwordChangeAvailable: boolean;
   register: (name: string, email: string, password: string) => Promise<string | null>;
   login: (email: string, password: string) => Promise<string | null>;
   requestPasswordReset: (email: string) => Promise<ProfileResult>;
   logout: () => void;
-  updateAccount: (changes: ProfileChanges) => Promise<ProfileResult>;
+  updateProfileDetails: (changes: ProfileDetails) => Promise<ProfileResult>;
+  changePassword: (changes: PasswordChange) => Promise<ProfileResult>;
   loginWithGoogle: () => Promise<string | null>;
   resendVerification: (email: string, password: string) => Promise<ProfileResult>;
   saveContact: (phone: string) => Promise<void>;
@@ -284,40 +288,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 };
 
-  const updateAccount = async (changes: ProfileChanges): Promise<ProfileResult> => {
+  const updateProfileDetails = async (changes: ProfileDetails): Promise<ProfileResult> => {
     const current = auth.currentUser;
-    if (!current || !current.email) return { error: 'Please log in again.', notice: '' };
+    if (!current) return { error: 'Please log in again.', notice: '' };
 
     const name = changes.name.trim();
     const phone = changes.phone.replace(/\D/g, '');
-    const email = changes.email.trim();
     if (!name) return { error: 'Name is required.', notice: '' };
     if (phone && (phone.length < 10 || phone.length > 11)) return { error: 'Contact number must be 10 to 11 digits.', notice: '' };
 
-    const emailChanged = email.toLowerCase() !== current.email.toLowerCase();
-    const passwordChanged = changes.newPassword.length > 0;
-    const usesPassword = current.providerData.some(item => item.providerId === 'password');
-
-    if (!usesPassword && (emailChanged || passwordChanged)) {
-      return { error: 'Your account uses Google sign-in, so your email and password are managed by Google.', notice: '' };
-    }
-
     try {
-      if (emailChanged || passwordChanged) {
-        if (!changes.currentPassword) return { error: 'Enter your current password to change your email or password.', notice: '' };
-        await reauthenticateWithCredential(current, EmailAuthProvider.credential(current.email, changes.currentPassword));
-      }
-      if (passwordChanged) await updatePassword(current, changes.newPassword);
       await updateProfile(current, { displayName: name });
       await setDoc(doc(db, 'users', current.uid), { name, phone }, { merge: true });
-
-      let notice = 'Profile saved.';
-      if (emailChanged) {
-        await verifyBeforeUpdateEmail(current, email);
-        notice = `Profile saved. We sent a verification link to ${email}. Your login email changes after you click it.`;
-      }
       setUser(existing => existing ? { ...existing, name, email: current.email ?? '', phone } : existing);
-      return { error: '', notice };
+      return { error: '', notice: 'Profile saved.' };
+    } catch (error) {
+      return { error: authMessage(error), notice: '' };
+    }
+  };
+
+  const changePassword = async (changes: PasswordChange): Promise<ProfileResult> => {
+    const current = auth.currentUser;
+    if (!current?.email) return { error: 'Please log in again.', notice: '' };
+    if (!current.providerData.some(item => item.providerId === 'password')) {
+      return { error: 'This account does not use a password to sign in.', notice: '' };
+    }
+    if (!changes.currentPassword) return { error: 'Enter your current password.', notice: '' };
+    if (changes.newPassword.length < 6) return { error: 'Password must be at least 6 characters.', notice: '' };
+
+    try {
+      await reauthenticateWithCredential(current, EmailAuthProvider.credential(current.email, changes.currentPassword));
+      await updatePassword(current, changes.newPassword);
+      return { error: '', notice: 'Your password has been changed.' };
     } catch (error) {
       if (error instanceof FirebaseError && (error.code === 'auth/invalid-credential' || error.code === 'auth/wrong-password')) {
         return { error: 'Current password is incorrect.', notice: '' };
@@ -326,7 +328,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  return <AuthContext.Provider value={{ user, register, login, requestPasswordReset, loginWithGoogle, resendVerification, logout, updateAccount, saveContact }}>{ready ? children : null}</AuthContext.Provider>;
+  const passwordChangeAvailable = auth.currentUser?.providerData.some(item => item.providerId === 'password') ?? false;
+  return <AuthContext.Provider value={{ user, passwordChangeAvailable, register, login, requestPasswordReset, loginWithGoogle, resendVerification, logout, updateProfileDetails, changePassword, saveContact }}>{ready ? children : null}</AuthContext.Provider>;
 }
 
 export function useAuth() {

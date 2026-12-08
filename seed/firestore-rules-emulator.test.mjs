@@ -54,7 +54,7 @@ const ids = {
   doctors: { one: `rule-test-${nonce}-doctor-one`, two: `rule-test-${nonce}-doctor-two` },
   services: { active: `rule-test-${nonce}-service-active`, inactive: `rule-test-${nonce}-service-inactive`, paused: `rule-test-${nonce}-service-paused`, additional: `rule-test-${nonce}-service-additional` },
   ledgers: { open: `rule-test-${nonce}-branch-one__2099-04-08`, occupied: `rule-test-${nonce}-branch-one__2099-04-09` },
-  users: { admin: `rule-test-${nonce}-admin`, patient: `rule-test-${nonce}-patient`, registering: `rule-test-${nonce}-registering`, staff: `rule-test-${nonce}-staff`, inactive: `rule-test-${nonce}-inactive`, pending: `rule-test-${nonce}-pending`, incomplete: `rule-test-${nonce}-incomplete`, invalidBranch: `rule-test-${nonce}-invalid-branch`, missingBranch: `rule-test-${nonce}-missing-branch`, createdStaff: `rule-test-${nonce}-created-staff`, forgedAdmin: `rule-test-${nonce}-forged-admin` },
+  users: { admin: `rule-test-${nonce}-admin`, otherAdmin: `rule-test-${nonce}-other-admin`, patient: `rule-test-${nonce}-patient`, registering: `rule-test-${nonce}-registering`, staff: `rule-test-${nonce}-staff`, inactive: `rule-test-${nonce}-inactive`, pending: `rule-test-${nonce}-pending`, incomplete: `rule-test-${nonce}-incomplete`, invalidBranch: `rule-test-${nonce}-invalid-branch`, missingBranch: `rule-test-${nonce}-missing-branch`, createdStaff: `rule-test-${nonce}-created-staff`, forgedAdmin: `rule-test-${nonce}-forged-admin` },
   appointments: { requested: `rule-test-${nonce}-requested`, otherBranch: `rule-test-${nonce}-other-branch`, patient: `rule-test-${nonce}-patient-appt`, notMine: `rule-test-${nonce}-not-mine`, cancelRequested: `rule-test-${nonce}-cancel-requested`, cancelUpcoming: `rule-test-${nonce}-cancel-upcoming`, alreadyCancelled: `rule-test-${nonce}-already-cancelled`, adminChange: `rule-test-${nonce}-admin-change` },
   changes: { adminPending: `rule-test-${nonce}-admin-pending-change` },
 };
@@ -106,6 +106,7 @@ async function seed() {
   ]);
   const emails = {};
   emails.admin = await createAccount(ids.users.admin, 'admin');
+  emails.otherAdmin = await createAccount(ids.users.otherAdmin, 'admin');
   emails.patient = await createAccount(ids.users.patient, 'patient');
   emails.registering = testEmail(ids.users.registering);
   await adminAuth.createUser({ uid: ids.users.registering, email: emails.registering, password, emailVerified: true });
@@ -537,6 +538,9 @@ async function testPatientAndAdminPermissions() {
 
   await as(emails.patient, async () => {
     await expectDenied('Patient cannot query the Staff directory', () => getDocs(query(collection(db, 'users'), where('role', '==', 'staff'))));
+    await expectDenied('Patient cannot query patient profiles', () => getDocs(query(collection(db, 'users'), where('role', '==', 'patient'))));
+    await expectAllowed('Patient can read own user profile', () => getDoc(doc(db, 'users', ids.users.patient)));
+    await expectDenied('Patient cannot read another patient profile', () => getDoc(doc(db, 'users', ids.users.registering)));
     await expectDenied('Patient cannot modify a Staff profile', () => updateDoc(doc(db, 'users', ids.users.staff), { name: 'Changed by Patient' }));
     await expectAllowed('Patient can read own appointment', () => getDoc(doc(db, 'appointments', ids.appointments.patient)));
     await expectDenied('Patient cannot read another patient appointment', () => getDoc(doc(db, 'appointments', ids.appointments.notMine)));
@@ -789,8 +793,15 @@ async function testPatientAndAdminPermissions() {
       }
     });
     await expectDenied('Admin cannot broadly list all user profiles', () => getDocs(collection(db, 'users')));
-    await expectDenied('Admin cannot query Patient profiles through the directory rule', () => getDocs(query(collection(db, 'users'), where('role', '==', 'patient'))));
+    await expectAllowed('Admin can query Patient profiles only', async () => {
+      const patientProfiles = await getDocs(query(collection(db, 'users'), where('role', '==', 'patient')));
+      if (patientProfiles.empty || patientProfiles.docs.some(profile => profile.data().role !== 'patient')) {
+        throw new Error('The Patient query returned no Patient profiles or included a non-Patient profile.');
+      }
+    });
     await expectAllowed('Admin can read an individual Staff profile', () => getDoc(doc(db, 'users', ids.users.staff)));
+    await expectAllowed('Admin can read an individual Patient profile', () => getDoc(doc(db, 'users', ids.users.patient)));
+    await expectDenied('Admin cannot read another Admin profile', () => getDoc(doc(db, 'users', ids.users.otherAdmin)));
     await expectDenied('Admin assignment branchId must equal its document ID', () => setDoc(doc(db, 'services', ids.services.active, 'branches', ids.branches.closed), {
       branchId: ids.branches.one, enabled: true, doctorIds: [], updatedAt: serverTimestamp(),
     }));

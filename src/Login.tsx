@@ -78,8 +78,8 @@ return <main className="medicare-auth">
     <span>MediCare Clinic</span>
   </Link>
   <section className="auth-card" aria-labelledby="login-title">
-    <h1 id="login-title">{adminLogin ? 'Admin Portal' : staffLogin ? 'Staff Portal' : 'Welcome back'}</h1>
-    <p className="auth-subtitle">{adminLogin ? 'Log in with your authorized MediCare administrator account.' : staffLogin ? 'Log in with your assigned MediCare Staff account.' : 'Log in to book an appointment and manage your visits.'}</p>
+    <h1 id="login-title">{adminLogin || staffLogin ? 'Admin & Staff Login' : 'Welcome back'}</h1>
+    <p className="auth-subtitle">{adminLogin || staffLogin ? 'Access restricted to authorized MediCare clinic personnel.' : 'Log in to book an appointment and manage your visits.'}</p>
     <form className="auth-form" onSubmit={handleSubmit}>
       <label>Email Address<input type="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="you@email.com" /></label>
       <label>Password<span className="password-field"><input type={showpassword ? 'text' : 'password'} required value={password} onChange={event => setPassword(event.target.value)}
@@ -91,7 +91,7 @@ return <main className="medicare-auth">
       {error.startsWith('Please verify') && <button type="button" className="auth-link-button" onClick={resend}>Resend verification email</button>}
       <button className="primary-button auth-submit" type="submit">Log In</button>
     </form>
-    {!staffLogin && <>
+    {!adminLogin && !staffLogin && <>
       <div className="auth-divider">or</div>
       <button type="button" className="auth-google-image" onClick={handleGoogle}><img src={googlebutton} alt="Sign in with Google" /></button>
     </>}

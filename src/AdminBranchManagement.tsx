@@ -40,11 +40,10 @@ function validateBranch(
   const address = form.address.trim();
   const phone = form.phone.trim();
   const hours = form.hours.trim();
-  const digits = phone.replace(/\D/g, '');
 
-  if (!name || !address || !phone || !hours) return 'Complete all required branch details before saving.';
-  if (name.length > 100 || address.length > 250 || phone.length > 40 || hours.length > 120) return 'One or more fields exceed the allowed length.';
-  if (digits.length < 10 || digits.length > 15) return 'Enter a contact number with 10 to 15 digits.';
+  if (!/^\d{11}$/.test(phone)) return 'Contact number must be exactly 11 digits.';
+  if (!name || !address || !hours) return 'Complete all required branch details before saving.';
+  if (name.length > 100 || address.length > 250 || hours.length > 120) return 'One or more fields exceed the allowed length.';
   if (branches.some(branch => branch.id !== editingId && branch.name.trim().toLowerCase() === name.toLowerCase())) {
     return 'A branch with this name already exists.';
   }
@@ -307,7 +306,6 @@ export function AdminBranchManagement() {
         <div><Clock3 size={16} aria-hidden="true" /><span><small>Schedule description</small><strong>{selectedBranch.hours}</strong></span></div>
         <div><Building2 size={16} aria-hidden="true" /><span><small>Branch status</small><strong>{selectedBranch.active ? 'Active' : 'Inactive'}</strong></span></div>
       </div>
-      <button type="button" className="admin-branches-secondary" onClick={() => startEdit(selectedBranch)}>Edit Branch</button>
     </section>}
 
     {formOpen && <section className="admin-branches-form-panel" ref={formRef} aria-labelledby="branch-form-title">
@@ -317,7 +315,7 @@ export function AdminBranchManagement() {
       </div>
       <form className="admin-branches-form" onSubmit={event => void handleSave(event)}>
         <label className="field-wide">Branch name<input required maxLength={100} value={form.name} onChange={event => setForm(current => ({ ...current, name: event.target.value }))} placeholder="Enter branch name" /></label>
-        <label>Contact number<input required type="tel" maxLength={40} value={form.phone} onChange={event => setForm(current => ({ ...current, phone: event.target.value }))} placeholder="Enter contact number" /></label>
+        <label>Contact number<input required type="tel" inputMode="numeric" maxLength={11} value={form.phone} onChange={event => setForm(current => ({ ...current, phone: event.target.value.replace(/\D/g, '').slice(0, 11) }))} placeholder="09123456789" /></label>
         <label className="field-wide">Complete address<input required maxLength={250} value={form.address} onChange={event => setForm(current => ({ ...current, address: event.target.value }))} placeholder="Street, city, province" /></label>
         <label className="field-wide">Schedule Description<input required maxLength={120} value={form.hours} onChange={event => setForm(current => ({ ...current, hours: event.target.value }))} placeholder="Enter a short schedule description" /><small>Use this field for a brief reference. Manage bookable hours in Schedule Management.</small></label>
         <label className="admin-branches-active-toggle">

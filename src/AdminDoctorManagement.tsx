@@ -272,7 +272,6 @@ export function AdminDoctorManagement() {
           : <ul>{availabilityLines(selectedDoctor).map(line => <li key={line}>{line}</li>)}</ul>}
         <p>Patient booking checks the selected doctor’s configured availability for the full appointment duration.</p>
       </div>
-      <button type="button" className="admin-doctors-secondary" onClick={() => startEdit(selectedDoctor)}>Edit Doctor</button>
     </section>}
 
     {formOpen && <section className="admin-doctors-form-panel" ref={formRef} aria-labelledby="doctor-form-title">

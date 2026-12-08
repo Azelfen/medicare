@@ -5,7 +5,12 @@ import { ArrowRight, Clock3, MapPin, Menu, Phone, Plus, X } from 'lucide-react';
 import { useBranches } from './BranchProvide';
 import { useAuth } from './AuthContext';
 
-const steps = ['Select your preferred MediCare clinic branch', 'Pick an available appointment date and time slot', 'Enter contact details & receive email confirmation'];
+const steps = [
+  'Select a service and clinic branch',
+  'Choose a doctor or No Preference',
+  'Select an available date and time',
+  'Submit request and await confirmation'
+];
 
 export function Appointment() {
 const { branches } = useBranches();

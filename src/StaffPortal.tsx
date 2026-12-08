@@ -16,7 +16,8 @@ import { fetchDoctorUnavailableDates, fetchDoctorsForBranch, markDoctorUnavailab
 import type { Doctor, DoctorAvailabilityWindow, DoctorUnavailableDate, DoctorWeekday } from './doctorstorage';
 import { fetchStaffBranchServices, updateBranchServiceEnabled } from './ServiceStore';
 import type { ClinicService } from './ServiceStore';
-import { isValidDateKey, isValidOperatingWindow } from './ManilaTime';
+import { isAppointmentStartInFuture, isValidDateKey, isValidOperatingWindow } from './ManilaTime';
+import { PortalLogoutDialog } from './PortalLogoutDialog';
 import './StaffPortal.css';
 
 type StaffPage = 'dashboard' | 'appointments' | 'schedule' | 'doctors' | 'services';
@@ -115,6 +116,7 @@ export function StaffPortal() {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
   const branchId = user?.role === 'staff' ? user.branchId : null;
   const branch: Branch | null = branchId ? branches.find(item => item.id === branchId) ?? null : null;
   const page = pageByPath[location.pathname] ?? 'dashboard';
@@ -151,9 +153,9 @@ export function StaffPortal() {
       <div className="staff-sidebar-account">
         <span className="staff-avatar" aria-hidden="true">{(user?.name || 'S').charAt(0).toUpperCase()}</span>
         <div><strong>{user?.name || 'Clinic Staff'}</strong><span>{branch?.name || 'Assigned branch'}</span></div>
-        <button type="button" className="staff-logout-icon" onClick={handleLogout} aria-label="Log out"><LogOut size={16} /></button>
+        <button type="button" className="staff-logout-icon" onClick={() => setLogoutOpen(true)} aria-label="Log out" title="Log out"><LogOut size={16} /></button>
       </div>
-      <div className="staff-sidebar-foot">Signed in as Staff <span aria-hidden="true">•</span> <button type="button" onClick={handleLogout}>Log out</button></div>
+      <div className="staff-sidebar-foot">Signed in as Staff</div>
     </aside>
 
     {mobileNavOpen && <button type="button" className="staff-mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
@@ -163,7 +165,6 @@ export function StaffPortal() {
         <button type="button" className="staff-mobile-menu" aria-label={mobileNavOpen ? 'Close menu' : 'Open menu'} onClick={() => setMobileNavOpen(value => !value)}>
           {mobileNavOpen ? <X size={20} /> : <Menu size={20} />}
         </button>
-        <div className="staff-topbar-brand"><span className="staff-topbar-mark" aria-hidden="true"><Plus size={17} strokeWidth={3} /></span><span>MediCare Clinic</span></div>
         <div className="staff-topbar-title"><strong>{pageTitle[page]}</strong><span>{pageSubtitle[page]}</span></div>
         <div className="staff-branch-chip" aria-label={`Assigned branch: ${branch?.name || 'Unavailable'}`}><MapPin size={15} /><span>{branch?.name || 'Assigned branch'}</span></div>
       </header>
@@ -175,6 +176,7 @@ export function StaffPortal() {
           {page === 'services' && <StaffServices branchId={branchId} />}
       </main>
     </div>
+    <PortalLogoutDialog open={logoutOpen} onClose={() => setLogoutOpen(false)} onConfirm={handleLogout} />
   </div>;
 }
 
@@ -333,9 +335,14 @@ function StaffAppointments({ branchId }: { branchId: string | null }) {
   });
   const selected = appointments.find(item => item.reference === selectedReference) ?? null;
   const selectedChange = changes.find(item => item.id === selectedChangeId && item.appointment?.reference === selectedReference) ?? null;
+  const selectedCompletionIsFuture = selected ? isAppointmentStartInFuture(selected.dateKey, selected.slot) : false;
 
   const changeStatus = async (nextStatus: AppointmentStatus) => {
     if (!selected || !branchId) return;
+    if (nextStatus === 'Completed' && isAppointmentStartInFuture(selected.dateKey, selected.slot)) {
+      setActionError('Cannot mark completed before the scheduled appointment date and time.');
+      return;
+    }
     const prompt = nextStatus === 'Cancelled'
       ? 'Cancel this appointment? The matching branch slot will be released in the same Firestore batch.'
       : `Move this appointment to ${nextStatus}?`;
@@ -379,9 +386,9 @@ function StaffAppointments({ branchId }: { branchId: string | null }) {
     {actionError && <p className="staff-feedback is-error" role="alert">{actionError}</p>}
     {changesError && <p className="staff-feedback is-error" role="alert">{changesError}</p>}
     <section className="staff-panel staff-request-panel">
-      <div className="staff-panel-heading"><div><h2>Patient change requests</h2><p>Cancellation and rescheduling requests for Upcoming appointments</p></div><span className="staff-count-chip">{changes.length}</span></div>
+      <div className="staff-panel-heading"><div><h2>Patient cancellation requests</h2><p>Cancellation requests for Upcoming appointments</p></div><span className="staff-count-chip">{changes.length}</span></div>
       {changesLoading ? <div className="staff-state"><span className="staff-spinner" />Loading requests…</div>
-        : changes.length === 0 ? <div className="staff-empty-inline">No pending patient change requests for this branch.</div>
+        : changes.length === 0 ? <div className="staff-empty-inline">No pending cancellation requests for this branch.</div>
         : <div className="staff-request-grid">{changes.map(change => <button type="button" className={`staff-request-card ${selectedChangeId === change.id ? 'is-selected' : ''}`} key={`${change.appointment?.reference}-${change.id}`} onClick={() => { setSelectedReference(change.appointment?.reference ?? null); setSelectedChangeId(change.id); setDecisionNote(''); }}>
           <span className="staff-request-kind">{change.kind === 'cancellation' ? 'Cancellation' : 'Reschedule'}</span><strong>{change.appointment?.fullName || 'Patient'}</strong><small>{change.appointment ? `${formatDay(change.appointment.dateKey, 'short')} · ${change.appointment.slot}` : ''}</small><span>{change.reason}</span>
           {change.kind === 'reschedule' && <small>Requested: {change.preferredDateKey ? formatDay(change.preferredDateKey, 'short') : '—'} · {change.preferredSlot || '—'} · {change.preferredDoctorId ? 'Specific doctor' : 'No Preference'}</small>}
@@ -416,9 +423,10 @@ function StaffAppointments({ branchId }: { branchId: string | null }) {
         {selectedChange && <section className="staff-detail-request"><div><strong>Pending {selectedChange.kind} request</strong><span>Submitted {formatCreatedAt(selectedChange.createdAt)}</span><p>{selectedChange.reason}</p>{selectedChange.kind === 'reschedule' && <span>Requested date/time: {selectedChange.preferredDateKey ? formatDay(selectedChange.preferredDateKey, 'short') : '—'} · {selectedChange.preferredSlot || '—'} · {selectedChange.preferredDoctorId ? 'Requested doctor' : 'No Preference'}</span>}</div><label>Decision note (optional)<textarea value={decisionNote} maxLength={500} onChange={event => setDecisionNote(event.target.value)} placeholder="Add a note visible in the patient’s request history" /></label><div className="staff-dialog-actions"><button type="button" className="staff-button primary" disabled={busy} onClick={() => void decideChange('approve')}>{busy ? 'Saving…' : 'Approve request'}</button><button type="button" className="staff-button secondary" disabled={busy} onClick={() => void decideChange('reject')}>{busy ? 'Saving…' : 'Reject request'}</button></div></section>}
         <div className="staff-dialog-actions">
           {selected.status === 'Requested' && <button type="button" className="staff-button primary" disabled={busy} onClick={() => void changeStatus('Upcoming')}>{busy ? 'Saving…' : 'Approve appointment'}</button>}
-          {selected.status === 'Upcoming' && <button type="button" className="staff-button primary" disabled={busy} onClick={() => void changeStatus('Completed')}>{busy ? 'Saving…' : 'Mark completed'}</button>}
+          {selected.status === 'Upcoming' && <button type="button" className="staff-button primary" disabled={busy || selectedCompletionIsFuture} title={selectedCompletionIsFuture ? 'Cannot mark completed before the scheduled appointment date and time.' : undefined} aria-describedby={selectedCompletionIsFuture ? 'staff-completion-time-hint' : undefined} onClick={() => void changeStatus('Completed')}>{busy ? 'Saving…' : 'Mark completed'}</button>}
           {['Requested', 'Upcoming'].includes(selected.status) && <button type="button" className="staff-button danger" disabled={busy} onClick={() => void changeStatus('Cancelled')}>Cancel appointment</button>}
         </div>
+        {selected.status === 'Upcoming' && selectedCompletionIsFuture && <p className="staff-completion-time-hint" id="staff-completion-time-hint">Cannot mark completed before the scheduled appointment date and time.</p>}
         {['Completed', 'Cancelled'].includes(selected.status) && <p className="staff-terminal-note">This appointment is complete. Its status cannot be changed by Staff.</p>}
       </section>
     </div>}

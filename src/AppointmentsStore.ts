@@ -21,6 +21,7 @@ import {
   bookingDateError,
   calendarDateKey,
   isHourlyStart,
+  isAppointmentStartInFuture,
   isValidOperatingWindow,
   isOperatingDay,
   isReservationWithinOperatingHours,
@@ -489,8 +490,6 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
   const phone = request.phone.replace(/\D/g, '');
   if (phone.length < 10 || phone.length > 11) throw new ApiError('Contact number must be 10 to 11 digits.', 400);
   if (!request.fullName.trim() || !request.email.trim()) throw new ApiError('Patient name and email are required.', 400);
-  if (request.rescheduleReference && !request.rescheduleReason?.trim()) throw new ApiError('Please tell us why you are rescheduling.', 400);
-
   const serviceAssignment = await fetchServiceAssignmentForBooking(request.serviceId, request.branchId);
   if (!serviceAssignment?.enabled) throw new ApiError('This service is not available at the selected branch.', 409);
   const branchRef = doc(db, 'branches', request.branchId);
@@ -532,17 +531,25 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
     const doctorRef = doc(db, 'doctors', candidate.id);
     const unavailableDateRef = doctorUnavailableDateRef(candidate.id, request.branchId, request.dateKey);
     try {
+      const [branchSnapshot, scheduleSnapshot, serviceSnapshot, doctorSnapshot, unavailableDateSnapshot] = await Promise.all([
+        getDoc(branchRef), getDoc(scheduleRef), getDoc(serviceRef), getDoc(doctorRef), getDoc(unavailableDateRef),
+      ]);
+      if (!branchSnapshot.exists() || !scheduleSnapshot.exists() || !serviceSnapshot.exists()
+        || !doctorSnapshot.exists()) {
+        throw new Error('Branch scheduling information changed or is incomplete. Refresh and try again.');
+      }
+      if (unavailableDateSnapshot.exists()) throw new Error('The selected doctor is unavailable on this date. Choose another doctor or date.');
+
+      // These records are preflighted before the transaction to avoid spending
+      // the Firestore Rules expression budget on transaction reads. The final
+      // appointment and ledger rules revalidate current branch, service,
+      // doctor, closure, and availability data atomically at commit.
       const result = await runTransaction(db, async transaction => {
-        const [branchSnapshot, scheduleSnapshot, serviceSnapshot, assignmentSnapshot, doctorSnapshot, unavailableDateSnapshot, ledgerSnapshot, currentAppointment, oldLedgerSnapshot] = await Promise.all([
-          transaction.get(branchRef),
-          transaction.get(scheduleRef),
-          transaction.get(serviceRef),
-          transaction.get(assignmentRef),
-          transaction.get(doctorRef),
-          transaction.get(unavailableDateRef),
+        const [ledgerSnapshot, currentAppointment, oldLedgerSnapshot, assignmentSnapshot] = await Promise.all([
           transaction.get(ledgerRef),
           previousRef ? transaction.get(previousRef) : Promise.resolve(null),
-          previousLedgerRef && previousLedgerRef.path !== ledgerRef.path ? transaction.get(previousLedgerRef) : Promise.resolve(null)
+          previousLedgerRef && previousLedgerRef.path !== ledgerRef.path ? transaction.get(previousLedgerRef) : Promise.resolve(null),
+          transaction.get(assignmentRef),
         ]);
         if (!branchSnapshot.exists() || branchSnapshot.data().active !== true) throw new Error('This branch is not accepting bookings.');
         if (!scheduleSnapshot.exists()) throw new Error('This branch has no explicitly configured operating hours.');
@@ -610,8 +617,7 @@ export async function createPatientBooking(request: PatientBookingRequest): Prom
         }
 
         if (previousRef && previousInitial && previousLedgerRef && previousLedgerRef.path !== ledgerRef.path) {
-          const oldScheduleSnapshot = await transaction.get(doc(db, 'schedules', previousInitial.branchId as string));
-          const oldSchedule = patientScheduleFromData(oldScheduleSnapshot.exists() ? oldScheduleSnapshot.data() : undefined);
+          const oldSchedule = patientScheduleFromData(scheduleSnapshot.data(), branchSnapshot.data());
           if (!oldLedgerSnapshot?.exists()) throw new Error('The current reservation ledger cannot be verified.');
           const oldLedger = ledgerFromSnapshot(previousInitial.branchId as string, previousInitial.dateKey as string, oldLedgerSnapshot.data(), oldSchedule);
           const releasedOld = releaseLedgerIntervals(oldLedger, previousInitial.doctorId as string,
@@ -1145,6 +1151,10 @@ export async function transitionStaffAppointment(reference: string, branchId: st
   const currentStatus = data.status as AppointmentStatus;
   if (!allowedStaffAppointmentTransitions(currentStatus).includes(nextStatus)) {
     throw new ApiError(`Appointment cannot move from ${currentStatus} to ${nextStatus}.`, 409);
+  }
+
+  if (nextStatus === 'Completed' && isAppointmentStartInFuture(data.dateKey, data.slot)) {
+    throw new ApiError('Cannot mark completed before the scheduled appointment date and time.', 409);
   }
 
   if (nextStatus === 'Cancelled') {

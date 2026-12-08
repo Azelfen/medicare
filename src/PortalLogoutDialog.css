@@ -1,0 +1,16 @@
+.portal-logout-dialog{width:min(420px,calc(100vw - 32px));padding:0;border:1px solid #dfe7ed;border-radius:12px;background:#fff;color:#1d3448;box-shadow:0 22px 70px rgba(11,32,49,.25)}
+.portal-logout-dialog::backdrop{background:rgba(12,29,44,.48);backdrop-filter:blur(2px)}
+.portal-logout-dialog-content{padding:26px}
+.portal-logout-dialog h2{margin:0;color:#1d3448;font-size:20px;line-height:1.25}
+.portal-logout-dialog p{margin:10px 0 0;color:#718397;font-size:14px;line-height:1.55}
+.portal-logout-dialog .portal-logout-error{color:#a33e38}
+.portal-logout-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:24px}
+.portal-logout-actions button{min-height:38px;padding:0 16px;border:1px solid #d7e1e8;border-radius:7px;font:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.portal-logout-actions button:focus-visible{outline:2px solid #63b4e9;outline-offset:2px}
+.portal-logout-actions button:disabled{cursor:wait;opacity:.7}
+.portal-logout-cancel{background:#fff;color:#315066}
+.portal-logout-confirm{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-color:#1476b8!important;background:#1476b8;color:#fff}
+.portal-logout-confirm:hover:not(:disabled){background:#0f679f}
+.portal-logout-spinner{width:13px;height:13px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:portal-logout-spin .7s linear infinite}
+@keyframes portal-logout-spin{to{transform:rotate(360deg)}}
+@media(max-width:480px){.portal-logout-dialog-content{padding:22px}.portal-logout-actions button{flex:1}}

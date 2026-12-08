@@ -447,17 +447,11 @@ service cloud.firestore {
     }
 
     function validDoctorLedgerState(ledger, data, reference) {
-      // The ledger write rule validates the reservation map and no-overwrite
-      // transition. This after-state check links the appointment to that
-      // write and checks the shared date exceptions without repeating map
-      // lookups on both writes in the same transaction.
-      let first = data.reservationIntervalKeys[0];
-      let second = data.durationMinutes > 60 ? data.reservationIntervalKeys[1] : '';
+      // The ledger write rule validates the reservation map, availability,
+      // and no-overwrite transition. Keep this check limited to linking the
+      // appointment to that validated write to avoid repeating its map scans.
       return data.reservationIntervalKeys is list
         && data.reservationIntervalKeys.size() in [1, 2]
-        && ledger.data.isClosed == false
-        && !(first in ledger.data.blockedIntervals)
-        && (data.durationMinutes <= 60 || !(second in ledger.data.blockedIntervals))
         && ledger.data.lastMutation.reference == reference
         && ledger.data.lastMutation.keys == data.reservationIntervalKeys;
     }
@@ -560,7 +554,18 @@ service cloud.firestore {
         && after.startTime == paddedHour(after.startHour) + ':00'
         && after.slot == displayTimeForHour(after.startHour)
         && validBranchHours(schedule.data, after)
+        && (before.dateKey == after.dateKey
+          || validPatientDirectRescheduleOldLedgerReleased(reference, before))
         && validDoctorLedgerState(ledger, after, reference);
+    }
+
+    function validPatientDirectRescheduleOldLedgerReleased(reference, before) {
+      let oldLedger = getAfter(ledgerPath(before.branchId, before.dateKey));
+      let mutation = oldLedger.data.lastMutation;
+      // The ledger's own update rule validates that this mutation releases
+      // exactly the previous reservation keys; this check binds that validated
+      // write to the appointment update without repeating the map checks.
+      return mutation.kind == 'moveRelease' && mutation.reference == reference;
     }
 
     function validPatientPendingChangeParentUpdate(reference) {
@@ -584,12 +589,35 @@ service cloud.firestore {
     }
 
     function validPatientChangeCreate(reference, changeId) {
+      return request.resource.data.kind == 'directReschedule'
+        ? validPatientDirectChangeCreate(reference, changeId)
+        : validPatientRequestChangeCreate(reference, changeId);
+    }
+
+    function validPatientDirectChangeCreate(reference, changeId) {
+      let data = request.resource.data;
+      let before = get(appointmentPath(reference));
+      let after = getAfter(appointmentPath(reference));
+      return before.data.uid == request.auth.uid
+        && before.data.status == 'Requested'
+        && (!('lastChangeId' in before.data) || before.data.lastChangeId != changeId)
+        && data.status == 'completed'
+        && data.createdAt == request.time
+        && data.keys().hasOnly(['kind', 'status', 'branchId', 'reason', 'createdAt', 'preferredDateKey', 'preferredSlot',
+          'preferredDoctorId', 'previousDateKey', 'previousSlot', 'previousDoctorId', 'nextDateKey', 'nextSlot', 'actualDoctorId'])
+        && data.reason is string
+        && data.reason.size() <= 500
+        // The parent appointment rule validates the Patient actor, ownership,
+        // Requested status, and every previous/next value in this change.
+        && after.data.lastChangeId == changeId;
+    }
+
+    function validPatientRequestChangeCreate(reference, changeId) {
       let data = request.resource.data;
       let profile = get(userPath(request.auth.uid));
       let before = get(appointmentPath(reference));
       let after = getAfter(appointmentPath(reference));
       let requestChange = data.kind in ['reschedule', 'cancellation'];
-      let directChange = data.kind == 'directReschedule';
       return profile.data.role == 'patient'
         && before.data.uid == request.auth.uid
         && data.status in ['pending', 'completed']
@@ -610,20 +638,7 @@ service cloud.firestore {
                 && data.preferredSlot is string
                 && data.preferredSlot.matches('^(0[1-9]|1[0-2]):00 (AM|PM)$')
                 && (data.preferredDoctorId == null || data.preferredDoctorId is string))
-          : directChange
-            && before.data.status == 'Requested'
-            && after.data.lastChangeId == changeId
-            && after.data.status == 'Requested'
-            && after.data.branchId == before.data.branchId
-            && after.data.serviceId == before.data.serviceId
-            && data.status == 'completed'
-            && data.reason is string && data.reason.size() > 0 && data.reason.size() <= 500
-            && data.previousDateKey == before.data.dateKey
-            && data.previousSlot == before.data.slot
-            && data.previousDoctorId == before.data.doctorId
-            && data.nextDateKey == after.data.dateKey
-            && data.nextSlot == after.data.slot
-            && data.actualDoctorId == after.data.doctorId);
+          : false);
     }
 
     function canReadAppointmentChange(reference) {
@@ -754,6 +769,17 @@ service cloud.firestore {
         && (data.durationMinutes <= 60 || reservationMap[second] == reference);
     }
 
+    function validPatientDirectMoveLedgerCreate(reference, branchId, dateKey) {
+      let previous = get(appointmentPath(reference));
+      return previous.data.uid == request.auth.uid
+        && previous.data.status == 'Requested'
+        && !('pendingChangeId' in previous.data)
+        && previous.data.branchId == branchId
+        && previous.data.dateKey != dateKey
+        && previous.data.reservationIntervalKeys is list
+        && previous.data.reservationIntervalKeys.size() in [1, 2];
+    }
+
     function validDoctorLedgerCreate(branchId, dateKey) {
       let data = request.resource.data;
       let mutation = data.lastMutation;
@@ -763,19 +789,19 @@ service cloud.firestore {
       let keys = appointment.data.reservationIntervalKeys;
       return profile.data.role == 'patient'
         && validLedgerDocument(branchId, dateKey, data)
-        && mutation.kind == 'reserve'
+        && mutation.kind in ['reserve', 'moveReserve']
         && mutation.reference is string
         && keys is list
         && keys.size() in [1, 2]
         && mutation.key == keys[0]
         && mutation.keys == keys
         && data.reservations.size() == keys.size()
-        // The appointment create rule validates branch/service/doctor/time
-        // eligibility. This write validates reservation ownership and the
-        // contact snapshot; requiring no prior appointment proves both rules
-        // are evaluated for this atomic new-booking request.
-        && !exists(appointmentPath(mutation.reference))
-        && validPatientBookingContact(appointment.data)
+        // New bookings and direct reschedules share the ledger checks below.
+        // A moveReserve must be tied to an existing Requested appointment
+        // owned by this patient and an atomic appointment update.
+        && (mutation.kind == 'reserve'
+          ? (!exists(appointmentPath(mutation.reference)) && validPatientBookingContact(appointment.data))
+          : validPatientDirectMoveLedgerCreate(mutation.reference, branchId, dateKey))
         && appointment.data.uid == request.auth.uid
         && appointment.data.status == 'Requested'
         && appointment.data.branchId == branchId
@@ -891,6 +917,9 @@ service cloud.firestore {
         && oldAppointment.data.reservationIntervalKeys.size() in [1, 2]
         && nextAppointment.data.reservationIntervalKeys.size() in [1, 2]
         && validDoctorReservationKeys(nextAppointment.data)
+        && after.isClosed == false
+        && !(newKeys[0] in after.blockedIntervals)
+        && (newKeys.size() == 1 || !(newKeys[1] in after.blockedIntervals))
         && before.reservations[oldKeys[0]] == mutation.reference
         && !(oldKeys[0] in newKeys) == !(oldKeys[0] in after.reservations)
         && (oldKeys.size() == 1 || (before.reservations[oldKeys[1]] == mutation.reference
@@ -2184,10 +2213,10 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow get: if (signedIn() && request.auth.uid == uid)
-        || (isAdmin() && resource.data.role == 'staff');
-      // Admin directory queries must constrain role == 'staff'. No broad user
-      // listing or Patient profile reads are granted to browser clients.
-      allow list: if isAdmin() && resource.data.role == 'staff';
+        || (isAdmin() && resource.data.role in ['staff', 'patient']);
+      // Admin directory queries must constrain results to Staff or Patient
+      // profiles. Admin and other users cannot list profile documents.
+      allow list: if isAdmin() && resource.data.role in ['staff', 'patient'];
       // Public registration remains patient-only. Admin clients can create only
       // pending Staff profiles. Rules cannot verify Auth existence/state, so the
       // operator workflow coordinates Auth provisioning separately.

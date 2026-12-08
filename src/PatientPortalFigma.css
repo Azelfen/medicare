@@ -3,7 +3,7 @@
 .patient-shell-brand{height:78px;display:flex;align-items:center;padding:0 26px;border-bottom:1px solid #536779;color:#1685c2;font-weight:700;font-size:20px;text-decoration:none;white-space:nowrap}.patient-shell-brand span{color:#fff;font-size:23px;margin-right:4px}
 .patient-shell-label{padding:0 26px;margin:0 0 10px;color:#9cb0c0;font-size:10px;font-weight:700}.patient-shell-sidebar nav{display:grid;gap:8px;padding:10px 14px}.patient-shell-sidebar nav a{padding:13px 16px;border-radius:7px;color:#d5e0e9;text-decoration:none;font-size:14px;background:transparent}.patient-shell-sidebar nav a.active,.patient-shell-sidebar nav a.active:visited{background:#147bb8;color:#fff;font-weight:700}.patient-shell-sidebar nav a:hover:not(.active){background:#1b3b54;color:#fff}
 .patient-shell-account{margin:auto 18px 30px;padding-top:24px;border-top:1px solid #344c60;display:flex;gap:8px;justify-content:space-between;color:#aebdca;font-size:12px}.patient-shell-account button{border:0;background:none;color:#c5d4df;font:inherit;cursor:pointer}.patient-shell-content{min-width:0}
-.patient-shell-header{height:78px;padding:0 clamp(24px,5vw,72px);display:flex;align-items:center;justify-content:space-between;gap:18px;background:#fff;border-bottom:1px solid #dbe3eb}.patient-shell-header>div:first-child{display:grid;gap:4px}.patient-shell-header strong{font-size:20px;color:#263d51}.patient-shell-header span,.patient-shell-utilities{font-size:12px;color:#71849a}.patient-shell-utilities{white-space:nowrap}
+.patient-shell-header{height:78px;padding:0 clamp(24px,5vw,72px);display:flex;align-items:center;justify-content:space-between;gap:18px;background:#fff;border-bottom:1px solid #dbe3eb}.patient-shell-header>div:first-child{display:grid;gap:4px}.patient-shell-header strong{font-size:20px;color:#263d51}.patient-shell-header span{font-size:12px;color:#71849a}
 .patient-portal-shell .patient-booking-page,.patient-portal-shell .patient-details-page{padding:0 0 36px;background:#f3f4f9}.patient-portal-shell .patient-booking-top{display:none}.patient-portal-shell .patient-booking-card{max-width:1200px;margin:auto}.patient-portal-shell .patient-step-body{max-width:none;padding:30px clamp(24px,4vw,56px)}.patient-portal-shell .patient-details-wrap{max-width:1200px;padding:30px clamp(24px,4vw,56px)}.patient-portal-shell .patient-details-wrap>.patient-back-link{display:none}.patient-portal-shell .patient-detail-grid{grid-template-columns:150px 1fr}
 .patient-portal-shell .patient-service-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 28px}.patient-portal-shell .patient-service-card{min-height:134px;padding:18px 20px;box-shadow:none}.patient-portal-shell .patient-service-icon,.patient-portal-shell .patient-card-arrow{display:none}.patient-portal-shell .patient-search{max-width:800px;height:50px;margin-bottom:40px}
 .patient-portal-shell .patient-branch-grid,.patient-portal-shell .patient-doctor-grid{grid-template-columns:1fr;gap:28px}.patient-portal-shell .patient-branch-card{min-height:140px;display:grid;grid-template-columns:1fr auto;align-items:center}.patient-portal-shell .patient-doctor-card{min-height:100px;display:grid;grid-template-columns:1fr auto;align-items:center}.patient-portal-shell .patient-branch-icon,.patient-portal-shell .patient-doctor-avatar{display:none}
@@ -29,17 +29,13 @@
 
 /* Stage 8 portal shell alignment: shared MediCare wordmark and account footer. */
 .patient-shell-brand{gap:10px;padding:0 26px;color:#fff;font-size:17px;letter-spacing:-.25px}
-.patient-shell-brand .patient-brand-mark,.patient-shell-header-mark{display:grid;flex:0 0 auto;place-items:center;width:27px;height:27px;margin:0;border-radius:7px;color:#fff;background:#1476b8}
-.patient-shell-brand .patient-brand-mark svg,.patient-shell-header-mark svg{color:#fff}
+.patient-shell-brand .patient-brand-mark{display:grid;flex:0 0 auto;place-items:center;width:27px;height:27px;margin:0;border-radius:7px;color:#fff;background:#1476b8}
+.patient-shell-brand .patient-brand-mark svg{color:#fff}
 .patient-shell-brand .patient-brand-name{margin:0;color:#fff;font-size:17px;font-weight:700}
 .patient-shell-header{min-height:78px;height:auto;padding:0 35px;justify-content:flex-start;gap:26px}
-.patient-shell-header .patient-shell-header-brand{display:flex;flex:0 0 auto;align-items:center;gap:10px;color:#1d3448;font-size:17px;font-weight:700;letter-spacing:-.25px;white-space:nowrap}
-.patient-shell-header .patient-shell-header-name{color:#1d3448;font-size:17px;font-weight:700}
 .patient-shell-header .patient-shell-header-title{display:grid;min-width:0;gap:2px}
 .patient-shell-header .patient-shell-header-title strong{color:#1d3448;font-size:18px;line-height:1.2}
 .patient-shell-header .patient-shell-header-title span{color:#718397;font-size:11px}
-.patient-shell-header .patient-shell-utilities{margin-left:auto;color:#718397;font-size:12px;white-space:nowrap}
-.patient-shell-header .patient-shell-utilities span{padding:0 4px;color:#b7c3ce;font-size:11px}
 .patient-shell-account{display:grid;gap:11px;flex:none;margin:auto 4px 0;padding:17px 7px 0;border-top:1px solid rgba(214,226,236,.16);color:#b7c7d5}
 .patient-shell-identity{display:flex;min-width:0;align-items:center;gap:10px}
 .patient-shell-avatar{display:grid;width:32px;height:32px;flex:0 0 auto;place-items:center;border-radius:50%;color:#fff;background:#2876a8;font-size:13px;font-weight:700}
@@ -55,20 +51,66 @@
 
 @media(max-width:800px){
   .patient-shell-header{min-height:70px;padding:12px 18px;gap:14px}
-  .patient-shell-header .patient-shell-header-brand{display:none}
   .patient-shell-header .patient-shell-header-title strong{font-size:16px}
-  .patient-shell-header .patient-shell-utilities{display:none}
   .patient-shell-account{margin:12px 18px;padding:14px 0 0}
 }
 @media(max-width:620px){.patient-booking-branch{grid-template-columns:1fr}.patient-booking-branch .patient-button{width:100%}}
-.patient-profile-modal-host .profile-overlay{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:16px;background:rgba(15,23,42,.5)}
-.patient-profile-modal-host .profile-modal{display:grid;gap:12px;width:100%;max-width:440px;max-height:90vh;overflow:auto;padding:24px;border-radius:14px;background:#fff}
-.patient-profile-modal-host .profile-modal h2{margin:0}
-.patient-profile-modal-host .profile-modal label{display:grid;gap:4px;font-size:14px;font-weight:600}
-.patient-profile-modal-host .profile-modal input{padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
-.patient-profile-modal-host .profile-modal fieldset{display:grid;gap:10px;padding:12px;border:1px solid #e2e8f0;border-radius:10px}
-.patient-profile-modal-host .profile-actions{display:flex;justify-content:flex-end;gap:8px}
-.patient-profile-modal-host .dash-outline{border:1px solid #d7e0e4;background:#fff;color:#394858}
-.patient-profile-modal-host .dash-primary{border:1px solid #0f6fb8;background:#0f6fb8;color:#fff}
-.patient-profile-modal-host .dash-primary:disabled{opacity:.5;cursor:not-allowed}
+.patient-password-card h2{margin:0;color:#20384d;font-size:18px}.patient-password-card>p{margin:0}.patient-password-card .patient-button{justify-self:end}.patient-password-managed{padding:12px 14px;border:1px solid #dfe7ed;border-radius:8px;background:#f7f9fb}
+.patient-password-modal-backdrop{position:fixed;inset:0;z-index:120;display:grid;place-items:center;overflow:auto;padding:18px;background:rgba(14,35,52,.52)}.patient-password-modal{width:min(100%,460px);max-height:calc(100vh - 36px);overflow:auto;padding:26px;display:grid;gap:16px;background:#fff;border:1px solid #dfe7ed;border-radius:12px;box-shadow:0 22px 60px rgba(16,43,64,.24)}.patient-password-modal h2{margin:0;color:#20384d;font-size:21px}.patient-password-modal>p{margin:-8px 0 0;color:#71849a;font-size:14px;line-height:1.5}.patient-password-field{display:grid;gap:7px;color:#30485a;font-size:13px;font-weight:700}.patient-password-input-wrap{position:relative;display:block}.patient-password-input-wrap input{width:100%;min-height:44px;padding:10px 46px 10px 12px;border:1px solid #d5e0e7;border-radius:7px;background:#fff;color:#243d50;font:inherit;font-size:14px;font-weight:400}.patient-password-input-wrap input:focus{outline:3px solid rgba(20,123,184,.18);border-color:#147bb8}.patient-password-visibility{position:absolute;top:50%;right:8px;width:32px;height:32px;display:grid;place-items:center;transform:translateY(-50%);border:0;border-radius:6px;background:transparent;color:#62798a;cursor:pointer}.patient-password-visibility:hover{background:#edf4f8;color:#147bb8}.patient-password-visibility:focus-visible,.patient-password-modal-actions button:focus-visible{outline:3px solid rgba(20,123,184,.28);outline-offset:2px}.patient-password-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:3px}.patient-password-modal-actions button{min-width:118px}.patient-password-modal-actions button:disabled,.patient-password-visibility:disabled{opacity:.6;cursor:not-allowed}
+@media(max-width:520px){.patient-password-modal{padding:20px}.patient-password-modal-actions{flex-direction:column-reverse}.patient-password-modal-actions button{width:100%}.patient-password-card .patient-button{justify-self:stretch}}
+.patient-branch-directory{grid-template-columns:1fr;gap:18px}.patient-branch-directory-card{min-width:0;padding:20px 22px;display:flex;align-items:center;justify-content:space-between;gap:24px;border:1px solid #dfe7ed;border-radius:10px;background:#fff;box-shadow:0 2px 8px rgba(23,48,70,.025)}.patient-branch-directory-info{min-width:0;display:grid;gap:9px}.patient-branch-directory-info h2{margin:0;color:#20384d;font-size:17px;font-weight:750}.patient-branch-directory-info>p{margin:0;display:flex;align-items:flex-start;gap:9px;color:#687d8d;font-size:13px;line-height:1.5}.patient-branch-directory-info>p svg{flex:none;margin-top:1px;color:#147bb8}.patient-branch-directory-meta{display:flex;flex-wrap:wrap;gap:8px 20px;color:#71849a;font-size:12px}.patient-branch-directory-meta span{display:inline-flex;align-items:flex-start;gap:7px;line-height:1.5}.patient-branch-directory-meta svg{flex:none;margin-top:1px;color:#147bb8}.patient-branch-directory-card>.patient-button{flex:none;min-width:150px;margin:0}.patient-portal-page>.patient-page-search{max-width:800px;width:100%}
+@media(max-width:620px){.patient-branch-directory-card{align-items:stretch;flex-direction:column;gap:16px;padding:18px}.patient-branch-directory-card>.patient-button{width:100%}.patient-branch-directory-meta{display:grid;gap:7px}}
+.patient-booking-branch-list{grid-template-columns:1fr;gap:18px}.patient-portal-shell .patient-booking-branch-list .patient-booking-branch{min-width:0;min-height:116px;padding:20px 22px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:24px;text-align:left}.patient-booking-branch-info{min-width:0;display:grid;align-content:center;justify-items:start;gap:9px;text-align:left}.patient-booking-branch-info h2{margin:0;color:#20384d;font-size:17px}.patient-booking-branch-info>p{margin:0;display:flex;align-items:flex-start;gap:9px;color:#687d8d;font-size:13px;line-height:1.5}.patient-booking-branch-info>p svg{flex:none;margin-top:1px;color:#147bb8}.patient-booking-branch-meta{display:flex;flex-wrap:wrap;gap:8px 20px;color:#71849a;font-size:12px}.patient-booking-branch-meta span{display:inline-flex;align-items:flex-start;gap:7px;line-height:1.5}.patient-booking-branch-meta svg{flex:none;margin-top:1px;color:#147bb8}.patient-portal-shell .patient-booking-branch-list .patient-booking-branch>.patient-button{flex:none;align-self:center;min-width:150px;margin:0}
+@media(max-width:620px){.patient-portal-shell .patient-booking-branch-list .patient-booking-branch{align-items:stretch;flex-direction:column;gap:16px;padding:18px}.patient-portal-shell .patient-booking-branch-list .patient-booking-branch>.patient-button{width:100%}.patient-booking-branch-meta{display:grid;gap:7px}}
+.patient-calendar>h2{margin:0 0 16px;color:#20384d;font-size:16px}.patient-availability-error{display:grid;justify-items:start;gap:12px}.patient-availability-error p{margin:0;color:#9a3d37;font-size:14px;line-height:1.5}.patient-selected-slot{margin:14px 0 0;padding:10px 12px;border-radius:7px;background:#edf6fb;color:#176c9c;font-size:13px;font-weight:650}
+.patient-portal-shell .patient-calendar-grid button.unavailable,.patient-portal-shell .patient-calendar-grid button:disabled{background:#eef1f3;color:#aeb9c1;cursor:not-allowed;opacity:1}.patient-date-legend{display:flex;align-items:center;gap:8px;margin:12px 0 0;color:#71849a;font-size:12px}.patient-date-legend span{width:14px;height:14px;border:1px solid #e0e5e8;border-radius:4px;background:#eef1f3}.patient-calendar-status{margin:12px 0 0;color:#71849a;font-size:13px;line-height:1.5}.patient-schedule-guide{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:22px}.patient-schedule-guide-card{min-width:0;padding:20px;background:#fff;border:1px solid #dfe7ed;border-radius:10px}.patient-schedule-guide-card h2{margin:0;color:#20384d;font-size:16px}.patient-schedule-guide-card>p{margin:7px 0 14px;color:#71849a;font-size:13px;line-height:1.5}.patient-schedule-message{padding:11px 12px;border-radius:7px;background:#f5f8fa;color:#687d8d;font-size:13px}.patient-schedule-day-list{display:grid;gap:8px}.patient-schedule-day{display:grid;grid-template-columns:minmax(78px,.35fr) minmax(0,1fr);align-items:start;gap:12px;padding:8px 0;border-bottom:1px solid #edf1f4;font-size:12px;line-height:1.45}.patient-schedule-day:last-child{border-bottom:0}.patient-schedule-day strong{color:#40596c}.patient-schedule-day span{color:#597285}.patient-schedule-day .is-unavailable{color:#8b969e}.patient-schedule-day .is-available{color:#25785d}
+@media(max-width:760px){.patient-schedule-guide{grid-template-columns:1fr}.patient-schedule-day{grid-template-columns:minmax(74px,.3fr) minmax(0,1fr)}}
+.patient-availability-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 18px}.patient-availability-summary-group{min-width:0;padding:12px 14px;border:1px solid #e1e8ed;border-radius:8px;background:#fbfcfd}.patient-availability-summary-group h2{margin:0 0 8px;color:#30485a;font-size:13px;font-weight:750}.patient-availability-summary-group>p{margin:0;color:#71849a;font-size:12px;line-height:1.45}.patient-unavailable-weekdays{display:flex;flex-wrap:wrap;gap:7px}.patient-unavailable-weekdays span{padding:5px 8px;border:1px solid #e7e9eb;border-radius:999px;background:#f1f3f4;color:#667681;font-size:11px;font-weight:650;line-height:1.2}
+@media(max-width:620px){.patient-availability-summary{grid-template-columns:1fr;gap:9px}.patient-availability-summary-group{padding:11px 12px}}
+.patient-details-form label .patient-form-description{color:#71849a;font-size:12px;font-weight:400;line-height:1.45}
+.patient-details-form .patient-step-actions>.patient-submit-booking{min-width:230px;white-space:nowrap}
+@media(max-width:520px){.patient-details-form .patient-step-actions>.patient-submit-booking{min-width:0;padding-right:12px;padding-left:12px;font-size:12px}}
+@media(max-width:520px){.patient-details-form .patient-step-actions{flex-direction:column-reverse;align-items:stretch}.patient-details-form .patient-step-actions>.patient-button{width:100%}}
+.patient-calendar-grid button.unavailable[aria-disabled="true"]{position:relative;overflow:visible;cursor:help}
+.patient-calendar-grid button.unavailable[aria-disabled="true"]:hover,.patient-calendar-grid button.unavailable[aria-disabled="true"]:focus-visible,.patient-calendar-grid button.unavailable[aria-disabled="true"].explanation-open{z-index:5}
+.patient-date-tooltip{display:none;position:absolute;top:calc(100% + 7px);left:50%;width:min(230px,70vw);padding:10px 12px;transform:translateX(-50%);border:1px solid #dbe5ec;border-radius:8px;background:#fff;box-shadow:0 6px 20px rgba(25,48,67,.16);color:#536a7c;text-align:left;font-size:12px;font-weight:400;line-height:1.45;white-space:normal;pointer-events:none}
+.patient-date-tooltip strong,.patient-date-tooltip span{display:block}
+.patient-date-tooltip strong{margin-bottom:4px;color:#263d51;font-size:12px;font-weight:700}
+.patient-calendar-grid button.unavailable[aria-disabled="true"]:hover .patient-date-tooltip,.patient-calendar-grid button.unavailable[aria-disabled="true"]:focus-visible .patient-date-tooltip,.patient-calendar-grid button.unavailable[aria-disabled="true"].explanation-open .patient-date-tooltip{display:block}
+
+/* Align User Portal chrome with the Staff Portal shell. */
+.patient-portal-shell{grid-template-columns:246px minmax(0,1fr);background:#f5f7fa;color:#1d3448;font-family:Inter,Arial,sans-serif}
+.patient-shell-sidebar{padding:22px 14px 18px;background:#10263b}
+.patient-shell-brand{height:auto;min-height:34px;padding:0 10px;border-bottom:0;color:#fff;font-size:17px;letter-spacing:-.25px}
+.patient-shell-brand .patient-brand-name{margin:0;color:#fff;font-size:17px;font-weight:700}
+.patient-shell-label{padding:0;margin:27px 12px 15px;color:#afc2d3;font-size:10px;letter-spacing:.1em}
+.patient-shell-sidebar nav{gap:7px;padding:0}
+.patient-shell-sidebar nav a{display:flex;min-height:42px;align-items:center;gap:11px;padding:0 13px;border-radius:7px;color:#d6e2ec;font-size:12px;font-weight:550}
+.patient-shell-sidebar nav a:hover{background:rgba(255,255,255,.08);color:#fff}
+.patient-shell-sidebar nav a.active{background:#1476b8;color:#fff;font-weight:700}
+.patient-shell-sidebar nav a svg{flex:0 0 auto}
+.patient-shell-account{gap:11px;margin:auto 3px 0;padding:16px 5px 12px;border-top:1px solid rgba(214,226,236,.16);color:#b9c7d2}
+.patient-shell-identity{gap:9px}
+.patient-shell-avatar{width:32px;height:32px;background:#2876a8;font-size:12px}
+.patient-shell-logout-icon{width:28px;height:28px;color:#c7d6e2}
+.patient-shell-logout-icon:hover{color:#fff;background:rgba(255,255,255,.1)}
+.patient-shell-logout-icon:focus-visible{outline:2px solid #7bc5f5;outline-offset:2px}
+.patient-shell-signed-in{padding:0 5px;color:#9db1c2;font-size:9px}
+.patient-shell-header{min-height:78px;height:auto;padding:0 30px;justify-content:flex-start;gap:20px}
+.patient-shell-header .patient-shell-header-title{margin-left:0;padding-left:0;border-left:0}
+.patient-shell-header .patient-shell-header-title strong{font-size:13px;line-height:1.2}
+.patient-shell-header .patient-shell-header-title span{font-size:10px}
+@media(max-width:800px){
+  .patient-portal-shell{grid-template-columns:1fr}
+  .patient-shell-sidebar{height:auto;padding:12px 16px;position:relative}
+  .patient-shell-brand{min-height:30px;padding:0 10px}
+  .patient-shell-label{margin:8px 11px 7px}
+  .patient-shell-sidebar nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+  .patient-shell-sidebar nav a{min-height:40px;padding:0 12px}
+  .patient-shell-account{margin:12px 4px 0;padding:14px 0 0}
+  .patient-shell-header{min-height:70px;padding:12px 18px;gap:14px}
+  .patient-shell-header .patient-shell-header-title{margin:0;padding:0;border:0}
+  .patient-shell-header .patient-shell-header-title strong{font-size:16px}
+  .patient-shell-header .patient-shell-header-title span{display:none}
+}
 

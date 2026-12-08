@@ -2,18 +2,21 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
 import { useAuth } from './AuthContext';
-import { cancelAppointment, fetchMyAppointments, fromDateKey, formatDay, statusOf, MAX_PENDING } from './AppointmentsStore';
+import { cancelAppointment, fetchAppointmentChanges, fetchMyAppointments, fromDateKey, formatDay, requestAppointmentChange, statusOf, MAX_PENDING } from './AppointmentsStore';
 import type { Appointment } from './AppointmentsStore';
 import './Dashboard.css';
 import './PatientPortal.css';
 import './PatientPortalFigma.css';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PatientCancellationRequestDialog } from './PatientCancellationRequestDialog';
 
 export function Dashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [toCancel, setToCancel] = useState<Appointment | null>(null);
+  const [toRequestCancellation, setToRequestCancellation] = useState<Appointment | null>(null);
+  const [pendingChangeKinds, setPendingChangeKinds] = useState<Record<string, 'cancellation' | 'reschedule' | null>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -22,7 +25,18 @@ export function Dashboard() {
     if (manual && refreshing) return;
     if (manual) setRefreshing(true);
     setLoadError('');
-    try { setAppointments(await fetchMyAppointments()); }
+    try {
+      const records = await fetchMyAppointments();
+      setAppointments(records);
+      const pendingKinds = await Promise.all(records.filter(item => item.pendingChangeId).map(async item => {
+        try {
+          const changes = await fetchAppointmentChanges(item.reference);
+          const pending = changes.find(change => change.id === item.pendingChangeId && change.status === 'pending');
+          return [item.reference, pending?.kind === 'cancellation' || pending?.kind === 'reschedule' ? pending.kind : null] as const;
+        } catch { return [item.reference, null] as const; }
+      }));
+      setPendingChangeKinds(Object.fromEntries(pendingKinds));
+    }
     catch { setLoadError('Your appointment list could not be loaded. Check your connection and try again.'); }
     finally { setLoading(false); setRefreshing(false); }
   };
@@ -53,6 +67,19 @@ export function Dashboard() {
     setToCancel(null);
   };
 
+  const submitCancellationRequest = async (reason: string) => {
+    if (!toRequestCancellation) return;
+    await requestAppointmentChange(toRequestCancellation.reference, { kind: 'cancellation', reason });
+    setToRequestCancellation(null);
+    await refreshAppointments();
+  };
+
+  const pendingMessage = (item: Appointment) => pendingChangeKinds[item.reference] === 'cancellation'
+    ? 'Cancellation requested. The clinic is reviewing it.'
+    : pendingChangeKinds[item.reference] === 'reschedule'
+      ? 'Reschedule request pending clinic review.'
+      : 'A request is waiting for clinic review.';
+
   const reschedule = (item: Appointment) => navigate('/book', { state: item.status === 'Requested'
     ? { reschedule: item.reference }
     : { requestReference: item.reference } });
@@ -82,10 +109,11 @@ export function Dashboard() {
         <p className="dash-ref">Ref #{nextAppointment.reference} • {formatDay(nextAppointment.dateKey, 'long')} at {nextAppointment.slot}</p>
         <p className="dash-branch">Branch: {nextAppointment.branchName}</p>
         {nextAppointment.serviceName && <p className="dash-branch">{nextAppointment.serviceName}{nextAppointment.doctorName ? ` · ${nextAppointment.doctorName}` : ''}</p>}
-        {nextAppointment.pendingChangeId && <p className="patient-dashboard-pending">A change request is waiting for clinic review.</p>}
+        {nextAppointment.pendingChangeId && <p className="patient-dashboard-pending">{pendingMessage(nextAppointment)}</p>}
         <div className="dash-actions">
           <button type="button" className="dash-primary" onClick={() => navigate(`/appointment/${nextAppointment.reference}`)}>View Details</button>
-          {!nextAppointment.pendingChangeId && <button type="button" className="dash-outline" onClick={() => reschedule(nextAppointment)}>{nextAppointment.status === 'Requested' ? 'Reschedule' : 'Request reschedule'}</button>}
+          {nextAppointment.status === 'Requested' && <button type="button" className="dash-outline" onClick={() => reschedule(nextAppointment)}>Reschedule</button>}
+          {nextAppointment.status === 'Upcoming' && !nextAppointment.pendingChangeId && <button type="button" className="dash-outline" onClick={() => setToRequestCancellation(nextAppointment)}>Request cancellation</button>}
           {nextAppointment.status === 'Requested' && <button type="button" className="dash-danger" onClick={() => setToCancel(nextAppointment)}>Cancel</button>}
         </div>
       </section> : <section className="dash-upcoming dash-upcoming-empty">
@@ -100,10 +128,11 @@ export function Dashboard() {
             {otherUpcoming.map(item => <article className="dash-upcoming-item" key={item.reference}>
               <p className="dash-ref">Ref #{item.reference} • {formatDay(item.dateKey, 'short')} at {item.slot}</p>
               <p className="dash-branch">Branch: {item.branchName}{item.serviceName ? ` · ${item.serviceName}` : ''}</p>
-              {item.pendingChangeId && <p className="patient-dashboard-pending">Change request pending</p>}
+              {item.pendingChangeId && <p className="patient-dashboard-pending">{pendingMessage(item)}</p>}
               <div className="dash-actions">
                 <button type="button" className="dash-primary" onClick={() => navigate(`/appointment/${item.reference}`)}>View Details</button>
-                {!item.pendingChangeId && <button type="button" className="dash-outline" onClick={() => reschedule(item)}>{item.status === 'Requested' ? 'Reschedule' : 'Request change'}</button>}
+                {item.status === 'Requested' && <button type="button" className="dash-outline" onClick={() => reschedule(item)}>Reschedule</button>}
+                {item.status === 'Upcoming' && !item.pendingChangeId && <button type="button" className="dash-outline" onClick={() => setToRequestCancellation(item)}>Request cancellation</button>}
                 {item.status === 'Requested' && <button type="button" className="dash-danger" onClick={() => setToCancel(item)}>Cancel</button>}
               </div>
             </article>)}
@@ -143,5 +172,10 @@ export function Dashboard() {
         <p><span>Time</span><strong>{toCancel.slot}</strong></p>
         <p className="cancel-warning">This can't be undone.</p>
       </div>}</ConfirmDialog>
+    <PatientCancellationRequestDialog
+      open={toRequestCancellation !== null}
+      onClose={() => setToRequestCancellation(null)}
+      onSubmit={submitCancellationRequest}
+    />
   </div>;
 }

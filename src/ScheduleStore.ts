@@ -499,12 +499,13 @@ export async function fetchDoctorSlots(
   branchId: string,
   dateKey: string,
   serviceDurationMinutes: number,
-  doctors: Doctor[]
+  doctors: Doctor[],
+  scheduleOverride?: Schedule
 ): Promise<DoctorBookableSlot[]> {
   if (bookingDateError(dateKey)) return [];
   reservationIntervalCount(serviceDurationMinutes);
   const [schedule, ledgerSnapshot, unavailableDateSnapshots] = await Promise.all([
-    fetchSchedule(branchId),
+    scheduleOverride ? Promise.resolve(scheduleOverride) : fetchSchedule(branchId),
     getDoc(doc(db, 'slots', `${branchId}__${dateKey}`)),
     Promise.all(doctors.map(doctor => getDoc(doctorUnavailableDateRef(doctor.id, branchId, dateKey))))
   ]);

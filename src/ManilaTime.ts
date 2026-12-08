@@ -128,6 +128,16 @@ export function parseAppointmentStart(value: string): string | null {
   return `${pad(hour)}:${twelveHour[2]}`;
 }
 
+/** Returns true when an appointment start is still in the future in Manila time.
+ * Invalid date/time data is treated as future so it cannot be marked completed accidentally.
+ */
+export function isAppointmentStartInFuture(dateKey: string, slot: string, now: Date = new Date()): boolean {
+  const start = parseAppointmentStart(slot);
+  if (!isValidDateKey(dateKey) || !start) return true;
+  const appointmentStart = Date.parse(`${dateKey}T${start}:00+08:00`);
+  return !Number.isFinite(appointmentStart) || appointmentStart > now.getTime();
+}
+
 export function reservationIntervalCount(durationMinutes: number): ReservationIntervalCount {
   if (!Number.isInteger(durationMinutes) || durationMinutes < 1) {
     throw new RangeError('Service duration must be a positive whole number of minutes.');

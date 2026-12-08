@@ -197,10 +197,10 @@
 .admin-branches-spinner { width: 15px; height: 15px; border: 2px solid #d8e3ea; border-top-color: var(--admin-blue); border-radius: 50%; animation: admin-branches-spin .7s linear infinite; }
 @keyframes admin-branches-spin { to { transform: rotate(360deg); } }
 
-.admin-branches-details { padding-bottom: 17px; }
+.admin-branches-details { padding-bottom: 18px; }
 .admin-branches-details-heading { align-items: center; }
 .admin-branches-eyebrow { margin-bottom: 5px; color: var(--admin-blue); font-size: 9px; font-weight: 750; letter-spacing: .09em; }
-.admin-branches-details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px 28px; margin: 20px 0; padding: 16px 0; border-top: 1px solid var(--admin-line); border-bottom: 1px solid var(--admin-line); }
+.admin-branches-details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px 28px; margin: 20px 0 0; padding: 16px 0; border-top: 1px solid var(--admin-line); border-bottom: 1px solid var(--admin-line); }
 .admin-branches-details-grid > div { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
 .admin-branches-details-grid svg { flex: 0 0 auto; margin-top: 1px; color: #7891a3; }
 .admin-branches-details-grid span { display: grid; gap: 4px; min-width: 0; }

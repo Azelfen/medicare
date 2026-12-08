@@ -67,8 +67,6 @@ export function AdminDashboard() {
   ].filter(Boolean).length : 0;
   const liveCountErrors = [liveCounts.activeStaff, liveCounts.registeredPatients, liveCounts.activeServices]
     .filter(metric => metric.status === 'error');
-  const patientPermissionDenied = liveCounts.registeredPatients.error === 'permission-denied';
-
   const branchCounts = data?.appointmentsByBranch;
   const maxBranchCount = Math.max(1, ...(branchCounts?.map(branch => branch.count) ?? []));
   const hasBranchAppointments = (branchCounts ?? []).some(branch => branch.count > 0);
@@ -87,9 +85,7 @@ export function AdminDashboard() {
 
     {(unavailableCount > 0 || liveCountErrors.length > 0) && <div className="admin-data-notice" role="status">
       <CircleHelp size={16} />
-      <span>{patientPermissionDenied
-        ? 'Registered patient count is unavailable: current Firestore Rules do not allow Admin queries for users with role == patient.'
-        : 'Some live metrics could not be loaded. Check the Firebase connection and read permissions.'}</span>
+      <span>Some live metrics could not be loaded. Check the Firebase connection and read permissions.</span>
     </div>}
 
     <section className="admin-metrics-grid" aria-label="System statistics">
@@ -99,7 +95,7 @@ export function AdminDashboard() {
         : liveCounts.activeStaff.status === 'error' ? 'Staff count unavailable' : 'Active profile, complete setup, active branch'} />
       <MetricCard label="Registered patients" value={liveCounts.registeredPatients.value} detail={liveCounts.registeredPatients.status === 'loading'
         ? 'Loading patient count…'
-        : liveCounts.registeredPatients.status === 'error' ? 'Patient count unavailable' : 'Patient profiles only'} />
+        : liveCounts.registeredPatients.status === 'error' ? 'Patient count unavailable' : 'Registered patient accounts'} />
       <MetricCard label="Doctors" value={data?.doctors?.length ?? null} detail={activeDoctors === null ? 'Doctor data unavailable' : `${activeDoctors} active`} />
       <MetricCard label="Active services" value={activeServices} detail={liveCounts.activeServices.status === 'loading'
         ? 'Loading active services…'

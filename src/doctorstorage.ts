@@ -45,6 +45,13 @@ export async function fetchDoctorUnavailableDates(doctorId: string, branchId: st
     }).sort((left, right) => left.dateKey.localeCompare(right.dateKey));
 }
 
+/** Reads only the requested date documents so patient booking does not need collection-list permission. */
+export async function fetchDoctorUnavailableDateKeys(doctorId: string, branchId: string, dateKeys: string[]): Promise<string[]> {
+    if (!doctorId.trim() || !branchId.trim() || dateKeys.length === 0) return [];
+    const snapshots = await Promise.all(dateKeys.map(dateKey => getDoc(doctorUnavailableDateRef(doctorId, branchId, dateKey))));
+    return dateKeys.filter((_, index) => snapshots[index].exists());
+}
+
 export async function markDoctorUnavailableDate(doctorId: string, branchId: string, dateKey: string): Promise<void> {
     if (!doctorId.trim() || !branchId.trim() || !isValidDateKey(dateKey)) {
         throw new Error('Choose a valid calendar date for this doctor.');
